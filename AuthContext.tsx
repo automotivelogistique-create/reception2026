@@ -1,0 +1,136 @@
+import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
+import { FeatureRight, DEFAULT_RIGHTS, Role, UserConfig, SystemConfig } from './types';
+import { api, setAuthToken, clearAuthToken, getAuthToken } from './services/api';
+
+interface AuthContextType {
+  user: string | null;
+  userRole: Role;
+  setUserRole: (role: Role) => void;
+  hasRight: (featureId: string) => boolean;
+  rights: FeatureRight[];
+  setRights: (rights: FeatureRight[]) => void;
+  users: UserConfig[];
+  setUsers: (users: UserConfig[]) => void;
+  systemConfig: SystemConfig;
+  setSystemConfig: (config: SystemConfig) => void;
+  generateReference: () => string;
+  generateDeliveryReference: () => string;
+  login: (username: string, password: string) => Promise<{ username: string; role: string }>;
+  logout: () => void;
+  isLoading: boolean;
+  error: string | null;
+}
+
+const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<string | null>(null);
+  const [userRole, setUserRole] = useState<Role>('Magasinier');
+  const [rights, setRights] = useState<FeatureRight[]>(DEFAULT_RIGHTS);
+  const [users, setUsers] = useState<UserConfig[]>([
+    { id: '1', username: 'Magasinier', role: 'Magasinier' },
+    { id: '2', username: 'Superviseur', role: 'Superviseur' },
+    { id: '3', username: 'Admin', role: 'Administrateur' }
+  ]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [systemConfig, setSystemConfig] = useState<SystemConfig>(() => {
+    const saved = localStorage.getItem('systemConfig');
+    const defaultConfig: SystemConfig = { 
+        receptionPrefix: 'BR', 
+        receptionCounter: 1, 
+        deliveryPrefix: 'BL',
+        deliveryCounter: 1,
+        kpiVisibility: { progression: true, anomalies: true, speed: true, efficiency: true },
+        customKpis: [],
+        widgets: [
+            { id: '1', title: 'Receptions par Jour', dimension: 'date', metric: 'sessions', chartType: 'bar', sortOrder: 'asc', sortBy: 'dimension', limit: 7 },
+            { id: '2', title: 'Top Fournisseurs (Anomalies)', dimension: 'supplier', metric: 'anomalies', chartType: 'pie', sortOrder: 'desc', sortBy: 'value', limit: 5 }
+        ]
+    };
+    return saved ? { ...defaultConfig, ...JSON.parse(saved) } : defaultConfig;
+  });
+
+  useEffect(() => {
+    localStorage.setItem('systemConfig', JSON.stringify(systemConfig));
+  }, [systemConfig]);
+
+  useEffect(() => {
+    const token = getAuthToken();
+    if (token) {
+      const storedUser = localStorage.getItem('auth_user');
+      if (storedUser) {
+        const parsed = JSON.parse(storedUser);
+        setUser(parsed.username);
+        setUserRole(parsed.role as Role);
+      }
+    }
+  }, []);
+
+  const login = async (username: string, password: string) => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const response = await api.auth.login(username, password);
+      setAuthToken(response.token);
+      setUser(response.user.username);
+      setUserRole(response.user.role as Role);
+      localStorage.setItem('auth_user', JSON.stringify(response.user));
+      return response.user;
+    } catch (err: any) {
+      setError(err.message || 'Erreur de connexion');
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const logout = () => {
+    clearAuthToken();
+    localStorage.removeItem('auth_user');
+    setUser(null);
+    setUserRole('Magasinier');
+  };
+
+  const generateReference = () => {
+    const paddedCounter = String(systemConfig.receptionCounter).padStart(4, '0');
+    const ref = `${systemConfig.receptionPrefix}-${paddedCounter}`;
+    setSystemConfig(prev => ({
+        ...prev,
+        receptionCounter: prev.receptionCounter + 1
+    }));
+    return ref;
+  };
+
+  const generateDeliveryReference = () => {
+    const prefix = systemConfig.deliveryPrefix || 'BL';
+    const counter = systemConfig.deliveryCounter || 1;
+    const paddedCounter = String(counter).padStart(4, '0');
+    const ref = `${prefix}-${paddedCounter}`;
+    setSystemConfig(prev => ({
+        ...prev,
+        deliveryCounter: (prev.deliveryCounter || 1) + 1
+    }));
+    return ref;
+  };
+
+  const hasRight = (featureId: string): boolean => {
+    const feature = rights.find(r => r.id === featureId);
+    if (!feature) return false;
+    return feature.roles[userRole] ?? false;
+  };
+
+  return (
+    <AuthContext.Provider value={{ user, userRole, setUserRole, hasRight, rights, setRights, users, setUsers, systemConfig, setSystemConfig, generateReference, generateDeliveryReference, login, logout, isLoading, error }}>
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+export const useAuth = () => {
+  const context = useContext(AuthContext);
+  if (context === undefined) {
+    throw new Error('useAuth must be used within an AuthProvider');
+  }
+  return context;
+};

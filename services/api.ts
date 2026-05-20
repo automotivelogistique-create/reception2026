@@ -1,0 +1,215 @@
+const API_BASE = import.meta.env.VITE_API_URL || '';
+
+function getHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = localStorage.getItem('auth_token');
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  return headers;
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: { ...getHeaders(), ...options.headers },
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || `HTTP ${res.status}`);
+  }
+
+  if (res.status === 204) return undefined as T;
+  return res.json();
+}
+
+export const api = {
+  auth: {
+    login: (username: string, password: string) =>
+      request<{ token: string; user: { id: string; username: string; role: string } }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username, password }),
+      }),
+    seed: () => request('/api/auth/seed', { method: 'POST' }),
+  },
+
+  sessions: {
+    list: () => request<Array<SessionApi>>('/api/sessions/'),
+    get: (id: string) => request<SessionDetailApi>(`/api/sessions/${id}`),
+    create: (data: CreateSessionPayload) => request<SessionApi>('/api/sessions/', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: string, data: { status?: string; palette_count?: number }) =>
+      request<SessionApi>(`/api/sessions/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: string) => request<void>(`/api/sessions/${id}`, { method: 'DELETE' }),
+    addScan: (sessionId: string, data: { code: string; quantity: number; order_number?: string; designation?: string; location?: string; palette_id?: string; source?: string; operator?: string }) =>
+      request<ScannedItemApi>(`/api/sessions/${sessionId}/scans`, { method: 'POST', body: JSON.stringify(data) }),
+    stats: (id: string) => request<SessionStatsApi>(`/api/sessions/${id}/stats`),
+  },
+
+  articles: {
+    list: (q = '') => request<Array<ArticleApi>>(`/api/articles/?q=${encodeURIComponent(q)}`),
+    create: (data: { code: string; designation?: string; unit?: string; weight?: number }) =>
+      request<ArticleApi>('/api/articles/', { method: 'POST', body: JSON.stringify(data) }),
+    delete: (id: string) => request<void>(`/api/articles/${id}`, { method: 'DELETE' }),
+  },
+
+  clients: {
+    list: () => request<Array<ClientApi>>('/api/clients/'),
+    create: (data: { code: string; name: string; contact?: string; address?: string; email?: string; phone?: string }) =>
+      request<ClientApi>('/api/clients/', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: string, data: { code: string; name: string; contact?: string; address?: string; email?: string; phone?: string }) =>
+      request<ClientApi>(`/api/clients/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: string) => request<void>(`/api/clients/${id}`, { method: 'DELETE' }),
+  },
+
+  suppliers: {
+    list: () => request<Array<SupplierApi>>('/api/suppliers/'),
+    create: (data: { code: string; name: string; contact?: string; address?: string; email?: string; phone?: string }) =>
+      request<SupplierApi>('/api/suppliers/', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: string, data: { code: string; name: string; contact?: string; address?: string; email?: string; phone?: string }) =>
+      request<SupplierApi>(`/api/suppliers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: string) => request<void>(`/api/suppliers/${id}`, { method: 'DELETE' }),
+  },
+
+  config: {
+    get: () => request<Record<string, any>>('/api/config/'),
+    save: (config: Record<string, any>) => request<Record<string, any>>('/api/config/', { method: 'PUT', body: JSON.stringify({ config }) }),
+  },
+
+  dashboard: {
+    stats: () => request<DashboardStatsApi>('/api/dashboard/stats'),
+  },
+
+  reports: {
+    generate: (sessionId: string) => request<{ report: string }>(`/api/reports/${sessionId}`),
+  },
+};
+
+export function setAuthToken(token: string) {
+  localStorage.setItem('auth_token', token);
+}
+
+export function clearAuthToken() {
+  localStorage.removeItem('auth_token');
+}
+
+export function getAuthToken(): string | null {
+  return localStorage.getItem('auth_token');
+}
+
+export interface SessionApi {
+  id: string;
+  type: string;
+  reference: string;
+  external_document_ref: string | null;
+  third_party_name: string;
+  third_party_id: string | null;
+  third_party_type: string | null;
+  status: string;
+  palette_count: number;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SessionDetailApi extends SessionApi {
+  invoice_items: InvoiceItemApi[];
+  scanned_items: ScannedItemApi[];
+}
+
+export interface InvoiceItemApi {
+  id: string;
+  session_id: string;
+  order_number: string | null;
+  code: string;
+  designation: string | null;
+  expected_qty: number;
+  unit_price: number;
+  location: string | null;
+  colis: string | null;
+  created_at: string;
+}
+
+export interface ScannedItemApi {
+  id: string;
+  session_id: string;
+  code: string;
+  order_number: string | null;
+  quantity: number;
+  designation: string | null;
+  location: string | null;
+  palette_id: string | null;
+  source: string;
+  operator: string | null;
+  scanned_at: string;
+}
+
+export interface ArticleApi {
+  id: string;
+  code: string;
+  designation: string | null;
+  unit: string;
+  weight: number;
+  created_at: string;
+}
+
+export interface ClientApi {
+  id: string;
+  code: string;
+  name: string;
+  contact: string | null;
+  address: string | null;
+  email: string | null;
+  phone: string | null;
+  created_at: string;
+}
+
+export interface SupplierApi {
+  id: string;
+  code: string;
+  name: string;
+  contact: string | null;
+  address: string | null;
+  email: string | null;
+  phone: string | null;
+  created_at: string;
+}
+
+export interface SessionStatsApi {
+  total_expected: number;
+  total_scanned: number;
+  unique_palettes: number;
+  invoice_lines: number;
+  scan_count: number;
+}
+
+export interface DashboardStatsApi {
+  total_sessions: number;
+  completed_sessions: number;
+  total_anomalies: number;
+  sessions_by_status: Record<string, number>;
+  recent_sessions: Array<{
+    id: string;
+    reference: string;
+    third_party: string;
+    status: string;
+    type: string;
+    created_at: string;
+  }>;
+}
+
+export interface CreateSessionPayload {
+  type: string;
+  reference: string;
+  external_document_ref?: string;
+  third_party_name: string;
+  third_party_id?: string;
+  third_party_type?: string;
+  invoice_items: Array<{
+    order_number?: string;
+    code: string;
+    designation?: string;
+    expected_qty: number;
+    unit_price?: number;
+    location?: string;
+    colis?: string;
+  }>;
+}
