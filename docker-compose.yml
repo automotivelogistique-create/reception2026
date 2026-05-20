@@ -59,5 +59,29 @@ services:
           cpus: '0.5'
           memory: 128M
 
+  backup:
+    image: postgres:16-alpine
+    container_name: logistique-backup
+    environment:
+      - PGPASSWORD=logistique_pass
+    volumes:
+      - ./backups:/backups
+      - ./backup.sh:/backup.sh:ro
+    depends_on:
+      - postgres
+    restart: "no"
+    command: >
+      sh -c "
+        mkdir -p /backups &&
+        pg_dump -h postgres -U logistique logistique_db | gzip > /backups/logistique_db_$$(date +%Y%m%d_%H%M%S).sql.gz &&
+        find /backups -name '*.sql.gz' -mtime +7 -delete &&
+        echo 'Backup completed successfully'
+      "
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
 volumes:
   pgdata:
