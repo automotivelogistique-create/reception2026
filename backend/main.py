@@ -8,7 +8,7 @@ import os
 from database import engine, async_session
 from models import Base
 
-from routes import auth, sessions, articles, clients, suppliers, config, dashboard, reports
+from routes import auth, sessions, articles, clients, suppliers, config, dashboard, reports, users
 
 
 @asynccontextmanager
@@ -53,6 +53,7 @@ app.include_router(suppliers.router)
 app.include_router(config.router)
 app.include_router(dashboard.router)
 app.include_router(reports.router)
+app.include_router(users.router)
 
 
 @app.get("/api/health")

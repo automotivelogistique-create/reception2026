@@ -27,11 +27,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [user, setUser] = useState<string | null>(null);
   const [userRole, setUserRole] = useState<Role>('Magasinier');
   const [rights, setRights] = useState<FeatureRight[]>(DEFAULT_RIGHTS);
-  const [users, setUsers] = useState<UserConfig[]>([
-    { id: '1', username: 'Magasinier', role: 'Magasinier' },
-    { id: '2', username: 'Superviseur', role: 'Superviseur' },
-    { id: '3', username: 'Admin', role: 'Administrateur' }
-  ]);
+  const [users, setUsers] = useState<UserConfig[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [systemConfig, setSystemConfig] = useState<SystemConfig>(() => {
@@ -63,9 +59,19 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         const parsed = JSON.parse(storedUser);
         setUser(parsed.username);
         setUserRole(parsed.role as Role);
+        fetchUsers();
       }
     }
   }, []);
+
+  const fetchUsers = async () => {
+    try {
+      const userList = await api.users.list();
+      setUsers(userList.map(u => ({ id: u.id, username: u.username, role: u.role })));
+    } catch (err) {
+      console.error('Failed to fetch users:', err);
+    }
+  };
 
   const login = async (username: string, password: string) => {
     setIsLoading(true);
@@ -76,6 +82,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setUser(response.user.username);
       setUserRole(response.user.role as Role);
       localStorage.setItem('auth_user', JSON.stringify(response.user));
+      await fetchUsers();
       return response.user;
     } catch (err: any) {
       setError(err.message || 'Erreur de connexion');

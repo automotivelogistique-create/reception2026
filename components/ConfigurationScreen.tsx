@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Settings, Users, Key, Clock, Shield, Plus, Trash2, Edit, Save, RefreshCcw } from 'lucide-react';
 import { Role, FeatureRight, DEFAULT_RIGHTS, UserConfig } from '../types';
 import { useAuth } from '../AuthContext';
+import { api } from '../services/api';
 import { FormulaBuilder } from './FormulaBuilder';
 
 import { WidgetBuilder } from './WidgetBuilder';
@@ -81,8 +82,9 @@ const EmailActionConfig: React.FC<{ metadata: Record<string, any>; onChange: (m:
 );
 
 export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights, setRights, users, setUsers }) => {
-  const { systemConfig, setSystemConfig } = useAuth();
+  const { systemConfig, setSystemConfig, userRole } = useAuth();
   const [activeTab, setActiveTab] = useState<ConfigTab>('Paramètres Système');
+  const [isSaving, setIsSaving] = useState(false);
 
   // KPI Management State
   const [kpiThresholds, setKpiThresholds] = useState<KPIThreshold[]>(DEFAULT_KPIS);
@@ -97,6 +99,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
   
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editUsername, setEditUsername] = useState('');
+  const [editPassword, setEditPassword] = useState('');
   const [editRole, setEditRole] = useState<Role>('Magasinier');
 
   const [receptionTime, setReceptionTime] = useState(15); // in minutes
@@ -105,47 +108,70 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
   const [kpiVis, setKpiVis] = useState(() => systemConfig.kpiVisibility || { progression: true, anomalies: true, speed: true, efficiency: true });
   const [localCustomKpis, setLocalCustomKpis] = useState(systemConfig.customKpis || []);
 
-  const handleAddUser = (e: React.FormEvent) => {
+  const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newUsername.trim() && newPassword.trim()) {
-      setUsers([...users, { 
-        id: Date.now().toString(), 
-        username: newUsername, 
-        password: newPassword,
-        role: newRole
-      }]);
+    if (!newUsername.trim() || !newPassword.trim()) return;
+    
+    setIsSaving(true);
+    try {
+      await api.users.create({ username: newUsername, password: newPassword, role: newRole });
       setNewUsername('');
       setNewPassword('');
+      // Refresh user list
+      const userList = await api.users.list();
+      setUsers(userList.map(u => ({ id: u.id, username: u.username, role: u.role })));
+    } catch (err: any) {
+      alert(err.message || 'Erreur lors de la création');
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const removeUser = (id: string) => {
+  const removeUser = async (id: string) => {
     const user = users.find(u => u.id === id);
-    if(user?.role === 'Administrateur') {
-        alert("Impossible de supprimer un compte Administrateur de cette manière.");
-        return;
+    if (user?.role === 'Administrateur') {
+      alert("Impossible de supprimer un compte Administrateur.");
+      return;
     }
-    setUsers(users.filter(u => u.id !== id));
+    if (!confirm(`Supprimer l'utilisateur ${user?.username} ?`)) return;
+    
+    setIsSaving(true);
+    try {
+      await api.users.delete(id);
+      const userList = await api.users.list();
+      setUsers(userList.map(u => ({ id: u.id, username: u.username, role: u.role })));
+    } catch (err: any) {
+      alert(err.message || 'Erreur lors de la suppression');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const startEditUser = (user: UserConfig) => {
-      if (user.role === 'Administrateur') {
-          alert("Impossible de modifier un compte Administrateur depuis cette interface.");
-          return;
-      }
-      setEditingUserId(user.id);
-      setEditUsername(user.username);
-      setEditRole(user.role);
+    setEditingUserId(user.id);
+    setEditUsername(user.username);
+    setEditPassword('');
+    setEditRole(user.role);
   };
 
-  const saveEditUser = () => {
-      if (!editUsername.trim() || !editingUserId) return;
-      setUsers(users.map(u => 
-          u.id === editingUserId 
-              ? { ...u, username: editUsername, role: editRole } 
-              : u
-      ));
+  const saveEditUser = async () => {
+    if (!editUsername.trim() || !editingUserId) return;
+    
+    setIsSaving(true);
+    try {
+      await api.users.update(editingUserId, { 
+        username: editUsername, 
+        role: editRole,
+        ...(editPassword && { password: editPassword })
+      });
+      const userList = await api.users.list();
+      setUsers(userList.map(u => ({ id: u.id, username: u.username, role: u.role })));
       setEditingUserId(null);
+    } catch (err: any) {
+      alert(err.message || 'Erreur lors de la modification');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const toggleRight = (featureId: string, role: Role) => {
@@ -338,10 +364,10 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
                         <div className="flex justify-end pt-2">
                             <button 
                                 type="submit"
-                                disabled={!newUsername.trim() || !newPassword.trim()}
+                                disabled={!newUsername.trim() || !newPassword.trim() || isSaving}
                                 className="px-6 py-2 bg-indigo-600 text-white font-bold rounded-lg shadow-md hover:bg-indigo-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                             >
-                                Ajouter le compte
+                                {isSaving ? 'Enregistrement...' : 'Ajouter le compte'}
                             </button>
                         </div>
                     </form>
@@ -360,12 +386,20 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
                             <tr key={u.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
                                 {editingUserId === u.id ? (
                                     <>
-                                        <td className="px-4 py-4">
+                                        <td className="px-4 py-4 space-y-2">
                                             <input 
                                                 type="text" 
                                                 value={editUsername} 
                                                 onChange={(e) => setEditUsername(e.target.value)} 
                                                 className="w-full px-2 py-1 bg-white border border-slate-200 rounded focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                                                placeholder="Nom d'utilisateur"
+                                            />
+                                            <input 
+                                                type="password" 
+                                                value={editPassword} 
+                                                onChange={(e) => setEditPassword(e.target.value)} 
+                                                className="w-full px-2 py-1 bg-white border border-slate-200 rounded focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                                                placeholder="Nouveau mot de passe (optionnel)"
                                             />
                                         </td>
                                         <td className="px-4 py-4">
@@ -376,15 +410,24 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
                                             >
                                                 <option value="Magasinier">Magasinier</option>
                                                 <option value="Superviseur">Superviseur</option>
+                                                <option value="Administrateur">Administrateur</option>
                                             </select>
                                         </td>
-                                        <td className="px-4 py-4 text-right">
+                                        <td className="px-4 py-4 text-right space-x-1">
                                             <button 
                                                 onClick={saveEditUser}
-                                                className="p-2 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors inline-block"
+                                                disabled={isSaving}
+                                                className="p-2 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors inline-block disabled:opacity-50"
                                                 title="Sauvegarder"
                                             >
                                                 <Save size={18} />
+                                            </button>
+                                            <button 
+                                                onClick={() => setEditingUserId(null)}
+                                                className="p-2 text-slate-400 hover:bg-slate-100 rounded-lg transition-colors inline-block"
+                                                title="Annuler"
+                                            >
+                                                
                                             </button>
                                         </td>
                                     </>
@@ -406,8 +449,6 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
                                         </span>
                                         </td>
                                         <td className="px-4 py-4 text-right">
-                                        {u.role !== 'Administrateur' && (
-                                            <>
                                             <button 
                                                 onClick={() => startEditUser(u)}
                                                 className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors mr-1"
@@ -417,13 +458,12 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
                                             </button>
                                             <button 
                                                 onClick={() => removeUser(u.id)}
-                                                className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                                                disabled={isSaving}
+                                                className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors disabled:opacity-50"
                                                 title="Supprimer compte"
                                             >
                                                 <Trash2 size={18} />
                                             </button>
-                                            </>
-                                        )}
                                         </td>
                                     </>
                                 )}

@@ -81,6 +81,15 @@ export const api = {
   reports: {
     generate: (sessionId: string) => request<{ report: string }>(`/api/reports/${sessionId}`),
   },
+
+  users: {
+    list: () => request<Array<{ id: string; username: string; role: string; created_at: string }>>('/api/users/'),
+    create: (data: { username: string; password: string; role: string }) =>
+      request<{ id: string; username: string; role: string; created_at: string }>('/api/users/', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: string, data: { username: string; password?: string; role: string }) =>
+      request<{ id: string; username: string; role: string; created_at: string }>(`/api/users/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: string) => request<void>(`/api/users/${id}`, { method: 'DELETE' }),
+  },
 };
 
 export function setAuthToken(token: string) {
