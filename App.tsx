@@ -279,9 +279,9 @@ export default function App() {
   }, [sessions, appMode, sessionSearch, statusFilter]);
 
   // -- HANDLERS --
-  const handleLogin = async (username: string, role: string) => {
+  const handleLogin = async (username: string, password: string, role: string) => {
     try {
-      await login(username, role === 'Administrateur' ? 'admin' : '1234');
+      await login(username, password);
     } catch {
       // Error handled by AuthContext
     }

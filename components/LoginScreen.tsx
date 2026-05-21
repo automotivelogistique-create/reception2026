@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Archive, Lock, User, ArrowRight, Shield } from 'lucide-react';
 
 interface LoginScreenProps {
-  onLogin: (username: string, role: string) => Promise<void>;
+  onLogin: (username: string, password: string, role: string) => Promise<void>;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
@@ -23,7 +23,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
 
     setIsSubmitting(true);
     try {
-        await onLogin(username, loginRole);
+        await onLogin(username, password, loginRole);
     } catch (err: any) {
         setError(err.message || 'Identifiants incorrects');
     } finally {
