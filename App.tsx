@@ -16,12 +16,17 @@ import { generateDiscrepancyReport } from './services/reportGenerator';
 import { api, setAuthToken, clearAuthToken, getAuthToken, SessionApi, SessionDetailApi, InvoiceItemApi, ScannedItemApi, CreateSessionPayload } from './services/api';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { useAuth } from './AuthContext';
+import { useMutationQueue } from './hooks/useMutationQueue';
+import { useSSE } from './hooks/useSSE';
+import { useToast } from './components/Toast';
 import * as XLSX from 'xlsx';
 
 import { MainDashboard } from './components/MainDashboard';
 
 export default function App() {
   const { user, userRole, setUserRole, hasRight, rights, setRights, users, setUsers, login, logout, isLoading: authLoading, error: authError } = useAuth();
+  const { enqueue, clearQueue } = useMutationQueue();
+  const { toast } = useToast();
   const [appMode, setAppMode] = useState<AppMode | null>(null);
   const [articlesDb, setArticlesDb] = useState<Article[]>([]);
   const [clientsDb, setClientsDb] = useState<Client[]>([]);
@@ -278,6 +283,108 @@ export default function App() {
       ) && (statusFilter === 'ALL' || s.status === statusFilter));
   }, [sessions, appMode, sessionSearch, statusFilter]);
 
+  // -- LOAD INITIAL DATA FROM BACKEND ON LOGIN --
+  useEffect(() => {
+    if (user) {
+      const loadInitialData = async () => {
+        try {
+          const [sessionList, articles, clients, suppliers] = await Promise.all([
+            api.sessions.list(),
+            api.articles.list().catch(() => []),
+            api.clients.list().catch(() => []),
+            api.suppliers.list().catch(() => []),
+          ]);
+          setSessions(sessionList.map(s => ({
+            id: s.id,
+            reference: s.reference,
+            externalDocumentRef: s.external_document_ref || undefined,
+            thirdParty: s.third_party_name,
+            clientDetails: undefined,
+            date: new Date(s.created_at).toISOString().split('T')[0],
+            status: s.status as 'DRAFT' | 'VERIFIED' | 'COMPLETED' | 'BLOCKED',
+            mode: (s.type === 'DELIVERY' ? 'DELIVERY' : 'RECEPTION') as AppMode,
+            totalExpectedQty: s.total_expected_qty || 0,
+            totalScannedQty: s.total_scanned_qty || 0,
+            anomalyCount: s.anomaly_count || 0,
+            items: [],
+            scannedItems: [],
+          })));
+          setArticlesDb(articles.map(a => ({ code: a.code, weight: a.weight || 0 })));
+          setClientsDb(clients.map(c => ({ id: c.id, name: c.name, address: c.address || '', phone: c.phone || '', email: c.email || undefined })));
+          setSuppliersDb(suppliers.map(s => ({ id: s.id, name: s.name, address: s.address || '', phone: s.phone || '', email: s.email || undefined })));
+        } catch (err) {
+          console.error('Failed to load initial data:', err);
+        }
+      };
+      loadInitialData();
+    }
+  }, [user]);
+
+  // -- REFETCH HELPERS FOR SSE --
+  const refetchSessions = useCallback(async () => {
+    if (!user || sessionMeta) return;
+    try {
+      const sessionList = await api.sessions.list();
+      setSessions(prev => {
+        const newMap = new Map(sessionList.map(s => [s.id, {
+          id: s.id,
+          reference: s.reference,
+          externalDocumentRef: s.external_document_ref || undefined,
+          thirdParty: s.third_party_name,
+          clientDetails: undefined,
+          date: new Date(s.created_at).toISOString().split('T')[0],
+          status: s.status as 'DRAFT' | 'VERIFIED' | 'COMPLETED' | 'BLOCKED',
+          mode: (s.type === 'DELIVERY' ? 'DELIVERY' : 'RECEPTION') as AppMode,
+          totalExpectedQty: s.total_expected_qty || 0,
+          totalScannedQty: s.total_scanned_qty || 0,
+          anomalyCount: s.anomaly_count || 0,
+          items: [],
+          scannedItems: [],
+        }]));
+        return Array.from(newMap.values());
+      });
+    } catch (err) {
+      // Silent fail on refetch
+    }
+  }, [user, sessionMeta]);
+
+  const refetchSessionDetail = useCallback(async (sessionId: string) => {
+    if (sessionMeta?.id !== sessionId) return;
+    try {
+      const detail = await api.sessions.get(sessionId);
+      const items = detail.invoice_items.map(item => ({
+        code: item.code,
+        designation: item.designation || '',
+        expectedQuantity: item.expected_qty,
+        location: item.location || undefined,
+        colis: item.colis || undefined,
+        orderNumber: item.order_number || undefined,
+      }));
+      const scans = detail.scanned_items.map(item => ({
+        id: item.id,
+        code: item.code,
+        designation: item.designation || undefined,
+        quantity: item.quantity,
+        location: item.location || '',
+        paletteId: item.palette_id || '',
+        orderNumber: item.order_number || undefined,
+        timestamp: new Date(item.scanned_at),
+        source: (item.source as 'SCAN' | 'MANUAL' | 'CORRECTION') || 'SCAN',
+        operator: item.operator || user || '',
+      }));
+      setInvoiceItems(items);
+      setScannedItems(scans);
+    } catch (err) {
+      // Silent fail
+    }
+  }, [sessionMeta, user]);
+
+  // -- SSE REAL-TIME EVENTS --
+  useSSE({
+    onSessionsChanged: refetchSessions,
+    onSessionScanned: refetchSessionDetail,
+  });
+
   // -- HANDLERS --
   const handleLogin = async (username: string, password: string, role: string) => {
     try {
@@ -295,17 +402,28 @@ export default function App() {
     setIsValidated(false);
   };
 
-  const handleDeleteSession = (e: React.MouseEvent, sessionId: string) => {
+  const handleDeleteSession = async (e: React.MouseEvent, sessionId: string) => {
       e.stopPropagation();
-      if(window.confirm("Êtes-vous sûr de vouloir supprimer/archiver cette session ?")) {
-          setSessions(prev => prev.filter(s => s.id !== sessionId));
+      if(!window.confirm("Êtes-vous sûr de vouloir supprimer/archiver cette session ?")) return;
+      try {
+        await api.sessions.delete(sessionId);
+        setSessions(prev => prev.filter(s => s.id !== sessionId));
+        toast('Session supprimée avec succès', 'success');
+      } catch (err) {
+        toast(`Erreur lors de la suppression : ${(err as Error).message}`, 'error');
       }
   };
 
-  const handleToggleBlockSession = (e: React.MouseEvent, session: SessionMetadata) => {
+  const handleToggleBlockSession = async (e: React.MouseEvent, session: SessionMetadata) => {
       e.stopPropagation();
       const newStatus = session.status === 'BLOCKED' ? 'DRAFT' : 'BLOCKED';
       setSessions(prev => prev.map(s => s.id === session.id ? { ...s, status: newStatus } : s));
+      try {
+        await api.sessions.update(session.id, { status: newStatus });
+      } catch (err) {
+        console.error('Failed to update session status:', err);
+        setSessions(prev => prev.map(s => s.id === session.id ? { ...s, status: session.status } : s));
+      }
   };
 
   const handleCreateSession = async (meta: SessionMetadata, items: InvoiceItem[]) => {
@@ -340,59 +458,83 @@ export default function App() {
         })),
       };
 
+      const snapshot = [...sessions];
+      setSessions(prev => [newSession, ...prev]);
+
       try {
         setApiLoading(true);
         const created = await api.sessions.create(payload);
+        setSessions(prev => prev.map(s => s.id === newSession.id ? { ...s, id: created.id } : s));
         newSession.id = created.id;
-        setSessions(prev => [newSession, ...prev]);
         openSession(newSession);
         setShowCreateModal(false);
+        toast('Session créée avec succès', 'success');
       } catch (err: any) {
+        setSessions(snapshot);
         setApiError(err.message);
-        setSessions(prev => [newSession, ...prev]);
-        openSession(newSession);
-        setShowCreateModal(false);
+        toast(`Erreur : ${err.message}`, 'error');
       } finally {
         setApiLoading(false);
       }
   };
 
-  const openSession = (session: SessionMetadata) => {
-      setSessionMeta(session);
-      setInvoiceItems(session.items);
-      
-      // Fix timestamps when restoring from generic objects
-      const restoredScans = session.scannedItems.map(s => ({
-          ...s,
-          timestamp: new Date(s.timestamp)
-      }));
-      setScannedItems(restoredScans);
-      
-      setIsValidated(session.status === 'COMPLETED' || session.status === 'VERIFIED');
-      setActiveTab(Tab.RECEIPT);
-      
-      // Auto-configure palette based on mode
-      if (session.mode === 'RECEPTION') {
-          setCurrentPalette('ZONE_RECEPTION');
-      } else {
-          setCurrentPalette('PAL-001');
+  const openSession = async (session: SessionMetadata) => {
+      setApiLoading(true);
+      try {
+          const detail = await api.sessions.get(session.id);
+          
+          const items: InvoiceItem[] = detail.invoice_items.map(item => ({
+              code: item.code,
+              designation: item.designation || '',
+              expectedQuantity: item.expected_qty,
+              location: item.location || undefined,
+              colis: item.colis || undefined,
+              orderNumber: item.order_number || undefined,
+          }));
+          
+          const scans: ScannedItem[] = detail.scanned_items.map(item => ({
+              id: item.id,
+              code: item.code,
+              designation: item.designation || undefined,
+              quantity: item.quantity,
+              location: item.location || '',
+              paletteId: item.palette_id || '',
+              orderNumber: item.order_number || undefined,
+              timestamp: new Date(item.scanned_at),
+              source: (item.source as 'SCAN' | 'MANUAL' | 'CORRECTION') || 'SCAN',
+              operator: item.operator || user || '',
+          }));
+          
+          const fullSession: SessionMetadata = {
+              ...session,
+              items,
+              scannedItems: scans,
+          };
+          
+          setSessionMeta(fullSession);
+          setInvoiceItems(items);
+          setScannedItems(scans);
+          setIsValidated(session.status === 'COMPLETED' || session.status === 'VERIFIED');
+          setActiveTab(Tab.RECEIPT);
+          
+          if (session.mode === 'RECEPTION') {
+              setCurrentPalette('ZONE_RECEPTION');
+          } else {
+              setCurrentPalette('PAL-001');
+          }
+          setIsCreatingPalette(false);
+      } catch (err) {
+          console.error('Failed to load session details:', err);
+          setSessionMeta(session);
+          setInvoiceItems(session.items);
+          setScannedItems(session.scannedItems);
+      } finally {
+          setApiLoading(false);
       }
-      setIsCreatingPalette(false);
   };
 
   const handleExitSession = async () => {
       if (sessionMeta) {
-          setSessions(prev => prev.map(s => {
-              if (s.id === sessionMeta.id) {
-                  return {
-                      ...s,
-                      scannedItems: scannedItems,
-                      status: isValidated ? 'COMPLETED' : s.status
-                  };
-              }
-              return s;
-          }));
-
           try {
             await api.sessions.update(sessionMeta.id, {
               status: isValidated ? 'COMPLETED' : undefined,
@@ -400,36 +542,60 @@ export default function App() {
           } catch (err) {
             console.error('Failed to save session to backend:', err);
           }
+
+          try {
+            const sessionList = await api.sessions.list();
+            setSessions(sessionList.map(s => ({
+              id: s.id,
+              reference: s.reference,
+              externalDocumentRef: s.external_document_ref || undefined,
+              thirdParty: s.third_party_name,
+              clientDetails: undefined,
+              date: new Date(s.created_at).toISOString().split('T')[0],
+              status: s.status as 'DRAFT' | 'VERIFIED' | 'COMPLETED' | 'BLOCKED',
+              mode: (s.type === 'DELIVERY' ? 'DELIVERY' : 'RECEPTION') as AppMode,
+              totalExpectedQty: s.total_expected_qty || 0,
+              totalScannedQty: s.total_scanned_qty || 0,
+              anomalyCount: s.anomaly_count || 0,
+              items: [],
+              scannedItems: [],
+            })));
+          } catch (err) {
+            console.error('Failed to reload sessions after exit:', err);
+          }
       }
       setSessionMeta(null);
   };
 
   const handleScan = useCallback(async (code: string, qty: number = 1, orderNum?: string) => {
     if (!currentPalette && !isValidated) {
-        alert("Veuillez selectionner ou creer une palette avant de scanner.");
+        toast("Veuillez sélectionner ou créer une palette avant de scanner.", 'warning');
         return;
     }
 
     const refItem = invoiceItems.find(i => i.code === code);
-    
+
     const newItem: ScannedItem = {
       id: Date.now().toString(),
       code: code,
       designation: refItem?.designation,
       quantity: qty,
-      location: refItem?.location || '', 
+      location: refItem?.location || '',
       paletteId: currentPalette || 'UNK',
       orderNumber: orderNum,
       timestamp: new Date(),
       source: 'SCAN',
       operator: user || 'Unknown'
     };
+
+    const snapshot = [...scannedItems];
     setScannedItems(prev => [newItem, ...prev]);
     setSearchQuery('');
 
     if (sessionMeta) {
-      try {
-        await api.sessions.addScan(sessionMeta.id, {
+      enqueue({
+        id: `scan-${sessionMeta.id}-${code}`,
+        execute: () => api.sessions.addScan(sessionMeta.id, {
           code,
           quantity: qty,
           order_number: orderNum,
@@ -438,14 +604,14 @@ export default function App() {
           palette_id: currentPalette || 'UNK',
           source: 'SCAN',
           operator: user || 'Unknown',
-        });
-      } catch (err) {
-        console.error('Failed to save scan to backend:', err);
-      }
+        }),
+        snapshot,
+        rollback: (s: ScannedItem[]) => setScannedItems(s),
+      });
     }
-  }, [currentPalette, invoiceItems, user, isValidated, sessionMeta]);
+  }, [currentPalette, invoiceItems, user, isValidated, sessionMeta, scannedItems, enqueue, toast]);
 
-  const handleUpdateQuantity = (newTotalQty: number) => {
+  const handleUpdateQuantity = async (newTotalQty: number) => {
     if (!editingItem) return;
     const item = { ...editingItem.item };
     const currentQty = editingItem.scannedQuantity;
@@ -466,25 +632,46 @@ export default function App() {
         operator: user || 'Admin'
     };
 
+    const snapshot = [...scannedItems];
     setScannedItems(prev => [correctionItem, ...prev]);
     setEditingItem(null);
+
+    if (sessionMeta) {
+      enqueue({
+        id: `correction-${sessionMeta.id}-${item.code}`,
+        execute: () => api.sessions.addScan(sessionMeta.id, {
+          code: item.code,
+          quantity: diff,
+          order_number: item.orderNumber,
+          designation: item.designation,
+          location: item.location,
+          palette_id: 'CORRECTION',
+          source: 'CORRECTION',
+          operator: user || 'Admin',
+        }),
+        snapshot,
+        rollback: (s: ScannedItem[]) => setScannedItems(s),
+      });
+    }
   };
 
   const handleValidation = async () => {
       if (isValidated) {
            if (window.confirm("Sauvegarder les mises a jour de cette session cloturee ?")) {
                 if (sessionMeta) {
-                    setSessions(prev => prev.map(s => s.id === sessionMeta.id ? { ...s, scannedItems: scannedItems, status: 'COMPLETED' } : s));
                     try {
                       await api.sessions.update(sessionMeta.id, { status: 'COMPLETED' });
+                      setSessions(prev => prev.map(s => s.id === sessionMeta.id ? { ...s, scannedItems: scannedItems, status: 'COMPLETED' } : s));
+                      toast("Session mise a jour avec succes.", 'success');
                     } catch (err) {
-                      console.error('Failed to update session:', err);
+                      toast(`Erreur : ${(err as Error).message}`, 'error');
                     }
-                    alert("Session mise a jour avec succes.");
                 }
            }
       } else {
            if (window.confirm(`Confirmer et cloturer la session ?`)) {
+              const snapshot = { ...sessionMeta! };
+              const snapshotValidated = isValidated;
               setIsValidated(true);
               if (sessionMeta) {
                   const updatedMeta = { ...sessionMeta, status: 'COMPLETED' as const };
@@ -492,8 +679,12 @@ export default function App() {
                   setSessions(prev => prev.map(s => s.id === updatedMeta.id ? { ...s, status: 'COMPLETED' } : s));
                   try {
                     await api.sessions.update(sessionMeta.id, { status: 'COMPLETED' });
+                    toast("Session cloturée avec succès.", 'success');
                   } catch (err) {
-                    console.error('Failed to validate session:', err);
+                    setSessionMeta(snapshot);
+                    setIsValidated(snapshotValidated);
+                    setSessions(prev => prev.map(s => s.id === snapshot.id ? snapshot as SessionMetadata : s));
+                    toast(`Erreur : ${(err as Error).message}`, 'error');
                   }
               }
            }
@@ -509,6 +700,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    clearQueue();
     handleExitSession();
     logout();
     setSessionMeta(null);
@@ -687,9 +879,9 @@ export default function App() {
                                     </tr>
                                 ) : (
                                     filteredSessions.map(session => {
-                                        // Calc progress
-                                        const totalExpected = session.items.reduce((sum, i) => sum + i.expectedQuantity, 0);
-                                        const totalScanned = session.scannedItems.reduce((sum, i) => sum + i.quantity, 0);
+                                        // Calc progress from API data
+                                        const totalExpected = session.totalExpectedQty || 0;
+                                        const totalScanned = session.totalScannedQty || 0;
                                         const percent = totalExpected > 0 ? Math.round((totalScanned / totalExpected) * 100) : 0;
                                         
                                         return (
@@ -860,15 +1052,22 @@ export default function App() {
                          XLSX.utils.book_append_sheet(workbook, worksheet, 'Rapport');
                          XLSX.writeFile(workbook, `Rapport_${sessionMeta.reference}.xlsx`);
                      } else {
-                         alert("Erreur lors de l'export.");
+                         toast("Erreur lors de l'export.", 'error');
                      }
-                 }} className="hidden md:flex items-center gap-2 text-slate-500 hover:text-indigo-600 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-indigo-50 transition-colors text-sm font-medium">
-                     <FileText size={16} />
-                     <span>Exporter (Excel)</span>
-                 </button>
-             )}
+                  }} className="hidden md:flex items-center gap-2 text-slate-500 hover:text-indigo-600 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-indigo-50 transition-colors text-sm font-medium">
+                      <FileText size={16} />
+                      <span>Exporter (Excel)</span>
+                  </button>
+              )}
 
-             <button onClick={handleExitSession} className="hidden md:flex items-center gap-2 text-slate-500 hover:text-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors text-sm font-medium">
+              {hasRight('export') && (
+                  <button onClick={handleGenerateReport} className="hidden md:flex items-center gap-2 text-slate-500 hover:text-indigo-600 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-indigo-50 transition-colors text-sm font-medium">
+                      <FileText size={16} />
+                      <span>Générer Rapport</span>
+                  </button>
+              )}
+
+              <button onClick={handleExitSession} className="hidden md:flex items-center gap-2 text-slate-500 hover:text-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors text-sm font-medium">
                  <Home size={16} />
                  <span>Liste Sessions</span>
              </button>
@@ -1110,6 +1309,104 @@ export default function App() {
                         )}
                      </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === Tab.REPORT && (
+            <div className="max-w-4xl mx-auto">
+              <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className={`${uiConfig.bgColor} p-2 rounded-lg`}>
+                      <FileText size={20} className="text-white" />
+                    </div>
+                    <div>
+                      <h2 className="text-lg font-bold text-slate-800">Rapport de Réception</h2>
+                      <p className="text-xs text-slate-500">{sessionMeta.reference} — {sessionMeta.thirdParty}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        const blob = new Blob([reportContent], { type: 'text/plain;charset=utf-8' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `Rapport_${sessionMeta.reference}.txt`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                      className={`flex items-center gap-2 px-3 py-2 ${uiConfig.bgColor} text-white rounded-lg text-sm font-medium hover:opacity-90 transition-opacity`}
+                    >
+                      <FileText size={16} />
+                      Télécharger (.txt)
+                    </button>
+                    <button
+                      onClick={() => setActiveTab(Tab.RECEIPT)}
+                      className="flex items-center gap-2 px-3 py-2 bg-slate-100 text-slate-600 rounded-lg text-sm font-medium hover:bg-slate-200 transition-colors"
+                    >
+                      <ArrowLeftRight size={16} />
+                      Retour
+                    </button>
+                  </div>
+                </div>
+                <div className="p-6">
+                  {reportContent ? (
+                    <pre className="whitespace-pre-wrap font-mono text-sm text-slate-700 bg-slate-50 rounded-lg p-4 border border-slate-100 leading-relaxed">
+                      {reportContent}
+                    </pre>
+                  ) : (
+                    <div className="text-center py-12 text-slate-400">
+                      <FileText size={48} className="mx-auto mb-4 opacity-50" />
+                      <p className="text-lg font-medium">Aucun rapport généré</p>
+                      <p className="text-sm mt-1">Scannez des articles puis cliquez sur "Générer le rapport"</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-6 bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                <div className="px-6 py-4 border-b border-slate-200">
+                  <h3 className="text-sm font-bold text-slate-600 uppercase">Résumé des écarts</h3>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {reconciliationData.filter(r => r.status !== 'MATCH').length === 0 ? (
+                    <div className="p-6 text-center text-emerald-600">
+                      <CheckCheck size={32} className="mx-auto mb-2" />
+                      <p className="font-medium">Aucun écart détecté</p>
+                      <p className="text-sm text-slate-500 mt-1">La réception est conforme à la facture</p>
+                    </div>
+                  ) : (
+                    reconciliationData.filter(r => r.status !== 'MATCH').map((r, i) => (
+                      <div key={i} className="px-6 py-4 flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <span className={`w-2 h-2 rounded-full ${
+                            r.status === 'MISSING' ? 'bg-rose-500' :
+                            r.status === 'PARTIAL' ? 'bg-amber-500' :
+                            'bg-blue-500'
+                          }`} />
+                          <div>
+                            <p className="text-sm font-medium text-slate-800">{r.item.code}</p>
+                            <p className="text-xs text-slate-500">{r.item.designation}</p>
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-sm font-bold text-slate-800">
+                            {r.scannedQuantity} / {r.item.expectedQuantity}
+                          </p>
+                          <p className={`text-xs font-medium ${
+                            r.status === 'MISSING' ? 'text-rose-600' :
+                            r.status === 'PARTIAL' ? 'text-amber-600' :
+                            'text-blue-600'
+                          }`}>
+                            {r.status === 'EXTRA' ? `+${r.diff}` : r.diff}
+                          </p>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
           )}

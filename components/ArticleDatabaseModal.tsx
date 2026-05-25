@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, Upload, Plus, Save, Trash2, Database, Search, AlertTriangle } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Article } from '../types';
+import { useToast } from '../components/Toast';
 
 interface Props {
   articles: Article[];
@@ -11,6 +12,7 @@ interface Props {
 
 export const ArticleDatabaseModal: React.FC<Props> = ({ articles, onUpdate, onClose }) => {
   const [localArticles, setLocalArticles] = useState<Article[]>(articles);
+  const { toast } = useToast();
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   
@@ -66,11 +68,11 @@ export const ArticleDatabaseModal: React.FC<Props> = ({ articles, onUpdate, onCl
         setLocalArticles(merged);
         
         if (newItems.length > 0) {
-            alert(`${newItems.length} articles ajoutés avec succès.`);
+            toast(`${newItems.length} articles ajoutés avec succès.`, 'success');
         }
       } catch (err) {
         console.error(err);
-        alert("Erreur lors de l'import.");
+        toast("Erreur lors de l'import.", 'error');
       }
     };
     reader.readAsBinaryString(file);

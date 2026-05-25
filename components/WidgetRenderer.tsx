@@ -19,6 +19,7 @@ export const WidgetRenderer: React.FC<WidgetRendererProps> = ({ widget, sessions
         let aggregated: Record<string, number> = {};
 
         sessions.forEach(session => {
+            const items = session.items || [];
             // Determine grouping key
             let key = 'Tous';
             if (widget.dimension === 'date') {
@@ -39,11 +40,11 @@ export const WidgetRenderer: React.FC<WidgetRendererProps> = ({ widget, sessions
             if (widget.metric === 'sessions') {
                 aggregated[key] += 1;
             } else if (widget.metric === 'quantity') {
-                aggregated[key] += session.items.reduce((sum, item) => sum + item.scannedQty, 0);
+                aggregated[key] += items.reduce((sum, item) => sum + item.scannedQty, 0);
             } else if (widget.metric === 'anomalies') {
-                aggregated[key] += session.items.filter(item => item.scannedQty !== item.expectedQty).length;
+                aggregated[key] += items.filter(item => item.scannedQty !== item.expectedQty).length;
             } else if (widget.metric === 'lines') {
-                aggregated[key] += session.items.length;
+                aggregated[key] += items.length;
             } else {
                 // Must be a custom KPI ID
                 const customKpi = systemConfig.customKpis?.find(k => k.id === widget.metric);
@@ -52,10 +53,10 @@ export const WidgetRenderer: React.FC<WidgetRendererProps> = ({ widget, sessions
                     // Note: This is an approximation since global formulas might need total context.
                     // For a simpler implementation, we'll assign 1 for now if it requires complex evaluation at grouped level,
                     // or evaluate simple variable replacements.
-                    let Quantite_Packing_List = session.items.reduce((sum, i) => sum + i.expectedQty, 0);
-                    let Quantite_Recue = session.items.reduce((sum, i) => sum + i.scannedQty, 0);
-                    let Total_Lignes = session.items.length;
-                    let Lignes_Traitees = session.items.filter(i => i.scannedQty > 0).length;
+                    let Quantite_Packing_List = items.reduce((sum, i) => sum + i.expectedQty, 0);
+                    let Quantite_Recue = items.reduce((sum, i) => sum + i.scannedQty, 0);
+                    let Total_Lignes = items.length;
+                    let Lignes_Traitees = items.filter(i => i.scannedQty > 0).length;
                     
                     let testFormula = customKpi.formula
                         .replace(/Quantite_Packing_List/g, String(Quantite_Packing_List))
@@ -111,7 +112,7 @@ export const WidgetRenderer: React.FC<WidgetRendererProps> = ({ widget, sessions
             <h3 className="text-sm font-bold text-slate-800 mb-6">{widget.title}</h3>
             <div className="flex-1 w-full relative">
                 {data.length > 0 ? (
-                    <ResponsiveContainer width="100%" height="100%">
+                    <ResponsiveContainer width="100%" height="100%" minHeight={250}>
                         {widget.chartType === 'bar' ? (
                             <BarChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />

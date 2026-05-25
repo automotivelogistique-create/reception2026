@@ -1,87 +1,361 @@
-# ReceptionPro - Pointage & Controle Qualite
+# Logistique — Application de Pointage & Réconciliation
 
-Application de gestion de receptions et livraisons avec base de donnees PostgreSQL.
+Application full-stack de gestion logistique pour le pointage de produits finis, la réconciliation en temps réel et le pilotage par indicateurs. Conçue pour les entrepôts et les lignes de production, elle remplace les feuilles de calcul papier et les tableaux Excel par un outil temps réel, multi-utilisateur, déployé sur Docker.
 
-## Architecture
+---
 
-- **Frontend**: React 19 + Vite 6 + Tailwind CSS
-- **Backend**: Python FastAPI + SQLAlchemy (async)
-- **Base de donnees**: PostgreSQL 16 (via Docker)
-- **Authentification**: JWT tokens
+## Introduction
 
-## Pre-requis
+Cette application permet aux opérateurs de **scanner des articles** (via un lecteur de codes-barres ou une saisie manuelle), de les **réconcilier automatiquement** avec une liste de colisage (packing list), et de **visualiser en direct** les écarts, les anomalies et la progression. Elle supporte deux modes métier : **Réception** (marchandises entrantes fournisseur) et **Livraison** (expéditions client avec gestion de palettes).
 
-- Node.js 18+
-- Python 3.11+
-- Docker + Docker Compose
+### Fonctionnalités principales
 
-## Installation
+- **Scan de codes-barres** — saisie rapide avec quantité, palette, opérateur
+- **Réconciliation automatique** — rapprochement entre quantités attendues et scannées
+- **Correction de quantité** — ajustement manuel avec source `CORRECTION` tracée
+- **Gestion de palettes** — filtration et suivi par palette (mode Livraison)
+- **Tableau de bord KPI** — progression, anomalies, palettes, statistiques en temps réel
+- **Widgets personnalisables** — graphiques par fournisseur, date, statut (barres, lignes, camembert, scorecard)
+- **Formules KPI sur mesure** — constructeur de formules avec variables système
+- **Rapports d'écart** — génération locale de rapports texte ou export Excel
+- **Contrôle d'accès (RBAC)** — 4 rôles : Administrateur, Superviseur, Magasinier, Portail
+- **Droits fins** — 20 fonctionnalités configurables par rôle (créer, modifier, bloquer, exporter, importer, etc.)
+- **Synchronisation temps réel (SSE)** — modifications visibles instantanément entre tous les utilisateurs connectés (sessions, droits, configuration)
+- **File de mutation avec rollback** — optimiste UI + retry + rollback en cas d'échec API, avec gestion spéciale des erreurs d'authentification (pas de retry, message clair)
+- **Notifications toast** — retours utilisateur non-bloquants (succès, erreur, avertissement)
+- **Session automatique** — interception 401 globale : effacement du token et redirection vers l'écran de connexion en cas d'expiration
+- **Export Excel** — rapport d'écart au format `.xlsx`
+- **Gestion de la base articles / clients / fournisseurs** — CRUD complet
+- **Sauvegarde automatisée** — backup quotidien de la base PostgreSQL avec rétention 7 jours
+- **Déploiement Docker** — stack complète (Nginx + API + PostgreSQL) orchestrée
 
-### 1. Base de donnees (Docker)
+---
 
-```bash
-docker compose up -d
+## Stack technique
+
+| Couche | Technologie |
+|--------|-------------|
+| **Frontend** | React 19, TypeScript 5.8, Vite 6 |
+| **UI** | Tailwind CSS (compilation locale), Lucide Icons, Recharts |
+| **Backend** | Python 3.12, FastAPI, Uvicorn |
+| **Base de données** | PostgreSQL 16 (asyncpg + SQLAlchemy 2.0 async) |
+| **Authentification** | JWT (python-jose) + bcrypt (passlib) |
+| **Temps réel** | Server-Sent Events (SSE) |
+| **Reverse proxy** | Nginx (alpine) |
+| **Conteneurisation** | Docker + Docker Compose |
+| **Migrations** | Alembic |
+
+---
+
+## Structure du projet
+
+```
+├── App.tsx                     # Composant React principal (orchestrateur)
+├── AuthContext.tsx              # Contexte d'authentification (login, rôles, droits)
+├── index.tsx                   # Point d'entrée React
+├── types.ts                    # Types TypeScript partagés
+├── vite.config.ts              # Configuration Vite
+├── nginx.conf                  # Configuration Nginx (proxy inverse, SSE)
+├── Dockerfile                  # Build multi-stage (Node → Nginx)
+├── docker-compose.yml          # Orchestration (postgres + backend + nginx + backup)
+├── deploy.sh                   # Script de déploiement one-command
+├── backup.sh                   # Script de sauvegarde PostgreSQL
+│
+├── backend/                    # API Python FastAPI
+│   ├── main.py                 # Point d'entrée FastAPI (middleware, routes, lifespan)
+│   ├── auth.py                 # Logique JWT (hash, token, dépendances)
+│   ├── models.py               # Modèles SQLAlchemy (8 tables)
+│   ├── schemas.py              # Schémas Pydantic (requête / réponse)
+│   ├── database.py             # Moteur asynchrone SQLAlchemy
+│   ├── config.py               # Paramètres d'environnement (Pydantic Settings)
+│   ├── requirements.txt        # Dépendances Python
+│   ├── alembic/                # Scripts de migration
+│   └── routes/
+│       ├── auth.py             # Login / token
+│       ├── sessions.py         # CRUD sessions + scans
+│       ├── config.py           # Configuration système + droits
+│       ├── dashboard.py        # Statistiques agrégées
+│       ├── events.py           # SSE temps réel
+│       ├── reports.py          # Génération de rapports
+│       ├── articles.py         # CRUD articles
+│       ├── clients.py          # CRUD clients
+│       ├── suppliers.py        # CRUD fournisseurs
+│       └── users.py            # Gestion des utilisateurs
+│
+├── components/                 # Composants React UI
+│   ├── LoginScreen.tsx         # Écran de connexion
+│   ├── ModeSelectionScreen.tsx # Choix Réception / Livraison
+│   ├── MainDashboard.tsx       # Tableau de bord principal avec widgets
+│   ├── BarcodeScanner.tsx      # Interface de scan code-barres
+│   ├── ReconciliationTable.tsx # Tableau de réconciliation
+│   ├── Toast.tsx               # Système de notifications toast
+│   ├── ConfigurationScreen.tsx # Écran de configuration
+│   ├── FormulaBuilder.tsx      # Constructeur de formules KPI
+│   ├── WidgetBuilder.tsx       # Constructeur de widgets
+│   ├── WidgetRenderer.tsx      # Rendu de widgets
+│   ├── StatsCards.tsx          # Cartes KPI
+│   ├── CreateReceptionModal.tsx# Création de session
+│   ├── EditQuantityModal.tsx   # Correction de quantité
+│   ├── ArticleDatabaseModal.tsx# Gestion base articles
+│   ├── ThirdPartyModal.tsx     # Gestion clients / fournisseurs
+│   ├── PackingList.tsx         # Vue packing list
+│   └── ...                     # Autres composants
+│
+├── hooks/                      # Hooks React personnalisés
+│   ├── useMutationQueue.ts     # File de mutation avec rollback + gestion erreurs d'auth
+│   └── useSSE.ts               # Connexion SSE temps réel avec debounce et sécurité 60s
+│
+├── services/                   # Services frontend
+│   ├── api.ts                  # Client API typé (fetch + JWT + retry + intercepteur 401)
+│   └── reportGenerator.ts      # Générateur de rapports d'écart
+│
+├── dist/                       # Build de production (généré)
+│   ├── index.html              # HTML compilé (CDN tailwind retiré, CSS local intégré)
+│   └── assets/                 # JS + CSS compilés (hashés)
+│
+├── index.css                   # Point d'entrée CSS Tailwind (PostCSS, compilation locale)
+├── tailwind.config.js          # Configuration Tailwind (optionnel, v4 utilise le CSS)
+├── postcss.config.js           # Configuration PostCSS (tailwindcss + autoprefixer)
 ```
 
-### 2. Backend Python
+---
+
+## Flux de travail
+
+```mermaid
+graph TB
+    subgraph "Développement"
+        DEV[Code source<br/>React + FastAPI] -->|npm run dev| DEV_SERVER[Vite Dev Server<br/>localhost:3000]
+        DEV -->|uvicorn| API_DEV[FastAPI Dev<br/>localhost:8000]
+    end
+
+    subgraph "Build"
+        DEV -->|npm run build| VITE_BUILD[Vite build<br/>TypeScript → JS]
+        DEV -->|PostCSS| CSS_BUILD[Tailwind compilation locale<br/>index.css → assets/*.css]
+        VITE_BUILD --> DIST[dist/<br/>index.html + assets/]
+        CSS_BUILD --> DIST
+        DIST --> DOCKER_BUILD[Docker build<br/>nginx image]
+        API_DEV --> DOCKER_BACKEND[Docker build<br/>backend image]
+    end
+
+    subgraph "Déploiement (Docker Compose)"
+        DOCKER_BUILD --> NGINX[Nginx<br/>port 8080]
+        DOCKER_BACKEND --> API[FastAPI<br/>port 8000]
+        NGINX -->|proxy_pass /api/| API
+        API -->|asyncpg| POSTGRES[PostgreSQL 16<br/>logistique_db]
+        POSTGRES --> BACKUP[Backup quotidien<br/>pg_dump → .sql.gz]
+    end
+
+    subgraph "Utilisation"
+        USER1[Utilisateur A] -->|Navigateur| NGINX
+        USER2[Utilisateur B] -->|Navigateur| NGINX
+        NGINX -->|SSE temps réel| USER1
+        NGINX -->|SSE temps réel| USER2
+    end
+
+    subgraph "Synchronisation"
+        USER1 -->|scan / correction| API
+        API -->|publie event SSE| SSE[EventBus]
+        SSE -->|sessions_changed| USER2
+        SSE -->|session_scanned| USER1
+        SSE -->|config_changed| USERS[Tous les clients]
+        SSE -->|rights_changed| USERS
+    end
+```
+
+### Cycle de vie d'une session
+
+```mermaid
+sequenceDiagram
+    participant O as Opérateur
+    participant UI as Frontend React
+    participant API as FastAPI
+    participant DB as PostgreSQL
+    participant SSE as EventBus
+
+    O->>UI: Crée une session
+    UI->>API: POST /api/sessions/
+    API->>DB: INSERT session + invoice_items
+    API->>SSE: publish sessions_changed
+    SSE-->>UI: event: sessions_changed
+    UI->>UI: refetch sessions list
+
+    O->>UI: Scanne un article
+    UI->>UI: Optimistic update (immédiat)
+    UI->>API: POST /api/sessions/{id}/scans
+    API->>DB: INSERT scan
+    API->>SSE: publish session_scanned
+    SSE-->>UI: event: session_scanned
+    UI->>UI: refetch session detail
+    Note over UI,API: Si API échoue → rollback + toast erreur
+
+    O->>UI: Clôture la session
+    UI->>API: PUT /api/sessions/{id} (status=COMPLETED)
+    API->>DB: UPDATE session
+    API->>SSE: publish sessions_changed
+    SSE-->>UI: event: sessions_changed
+    UI->>UI: refetch sessions list
+```
+
+---
+
+## Guide d'installation
+
+### Prérequis
+
+- Docker & Docker Compose (recommandé)
+- Node.js 18+ et Python 3.12+ (développement sans Docker)
+
+### Déploiement rapide (Docker Compose)
 
 ```bash
+# 1. Cloner le dépôt
+git clone <url-du-depot>
+cd remix_-remix_-copy-of-copy-of-réception-v2
+
+# 2. Lancer la stack complète
+docker compose up -d --build
+
+# 3. Vérifier que tout est opérationnel
+curl http://localhost:8080/api/ready
+# → {"status":"ok","database":"connected"}
+
+# 4. Ouvrir l'application
+# → http://localhost:8080
+```
+
+### Développement sans Docker
+
+```bash
+# 1. Base de données (Docker uniquement)
+docker compose up -d postgres
+
+# 2. Backend
 cd backend
 python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
+source venv/bin/activate  # ou venv\Scripts\activate sous Windows
 pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+# 3. Frontend (nouveau terminal)
+npm ci
+npm run dev
+# → http://localhost:3000 (Vite proxy → /api → localhost:8000)
 ```
 
-### 3. Frontend
+### Utilisateurs par défaut
+
+| Utilisateur  | Mot de passe | Rôle            |
+|--------------|-------------|-----------------|
+| `Admin`      | `admin`     | Administrateur  |
+| `Superviseur`| `1234`      | Superviseur     |
+| `Magasinier` | `1234`      | Magasinier      |
+
+### Variables d'environnement
+
+| Variable | Description | Valeur par défaut (Docker) |
+|----------|-------------|---------------------------|
+| `DATABASE_URL` | Connexion PostgreSQL | `postgresql+asyncpg://logistique:logistique_pass@postgres:5432/logistique_db` |
+| `JWT_SECRET` | Clé de signature JWT | `super-secret-jwt-key-change-in-production` |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Durée de validité JWT (min) | `480` (8h) |
+| `VITE_API_URL` | URL de l'API (vide = proxy Nginx) | `""` |
+
+### Commandes utiles
 
 ```bash
-npm install
-npm run dev
+# Voir les logs
+docker compose logs -f
+
+# Redémarrer un service spécifique
+docker compose restart backend
+
+# Sauvegarde manuelle
+docker compose run backup
+
+# Reconstruction après modification
+docker compose build backend
+docker compose up -d --no-deps backend
 ```
 
-L'application est accessible sur http://localhost:3000
+---
 
-## Comptes par defaut
+## Documentation API
 
-| Utilisateur | Mot de passe | Role |
-|-------------|-------------|------|
-| Magasinier | 1234 | Magasinier |
-| Superviseur | 1234 | Superviseur |
-| Admin | admin | Administrateur |
+Une fois le backend démarré, la documentation Swagger est disponible à :
 
-## API
+- **Swagger UI** : `http://localhost:8080/docs`
+- **Redoc** : `http://localhost:8080/redoc`
 
-Documentation Swagger: http://localhost:8000/docs
+### Principaux endpoints
 
-Endpoints principaux:
-- `POST /api/auth/login` - Authentification
-- `GET/POST /api/sessions` - Sessions
-- `GET/POST /api/articles` - Articles
-- `GET/POST /api/clients` - Clients
-- `GET/POST /api/suppliers` - Fournisseurs
-- `GET/PUT /api/config` - Configuration
-- `GET /api/dashboard/stats` - Statistiques
-- `GET /api/reports/{id}` - Generation de rapports
+| Méthode | Endpoint | Description |
+|---------|----------|-------------|
+| POST | `/api/auth/login` | Authentification |
+| GET | `/api/sessions/` | Liste des sessions |
+| POST | `/api/sessions/` | Créer une session |
+| GET | `/api/sessions/{id}` | Détail d'une session |
+| PUT | `/api/sessions/{id}` | Mettre à jour une session |
+| DELETE | `/api/sessions/{id}` | Supprimer une session |
+| POST | `/api/sessions/{id}/scans` | Ajouter un scan |
+| GET | `/api/dashboard/stats` | Statistiques tableau de bord |
+| GET | `/api/config/rights` | Droits d'accès |
+| GET | `/api/config/rights` | Droits d'accès (RBAC) |
+| PUT | `/api/config/rights` | Modifier les droits (admin only) |
+| PUT | `/api/config` | Configuration système (préfixes, compteurs, KPI) |
+| GET | `/api/events` | SSE temps réel (sessions, droits, config) |
+| GET | `/api/users/` | Liste des utilisateurs |
+| POST | `/api/users/` | Créer un utilisateur |
+| PUT | `/api/users/{id}` | Modifier un utilisateur |
+| DELETE | `/api/users/{id}` | Supprimer un utilisateur |
 
-## Variables d'environnement
+---
 
-### .env (racine)
-```
-VITE_API_URL=http://localhost:8000
-```
+## Contexte du projet
 
-### backend/.env
-```
-DATABASE_URL=postgresql+asyncpg://logistique:logistique_pass@localhost:5432/logistique_db
-SECRET_KEY=change_this_to_a_random_secret_key_in_production
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=480
-```
+Cette application répond au besoin d'un entrepôt logistique de **digitaliser le processus de pointage et de réconciliation** des marchandises. Avant son déploiement, les opérateurs utilisaient des feuilles papier et des tableaux Excel manuels, sources d'erreurs, de lenteurs et de pertes de données.
 
-## Changements majeurs
+### Problème résolu
 
-- **Suppression de GEMINI**: Generation de rapports locale via template (zero dependance IA)
-- **PostgreSQL**: Persistance complete des sessions, scans, articles, clients, fournisseurs
-- **JWT Auth**: Authentification securisee via backend
-- **API REST**: Communication frontend/backend via API
+- **Réconciliation manuelle** : rapprochement fastidieux entre colisage papier et réception physique
+- **Absence de temps réel** : les informations de scan n'étaient visibles qu'après saisie Excel
+- **Multi-utilisateur impossible** : un seul opérateur pouvait travailler sur une session à la fois
+- **Pas de traçabilité** : aucune historisation des corrections et des écarts
+- **Rapports manuels** : génération de rapports d'anomalies chronophage
+
+### Solution
+
+- **Scan instantané** avec feedback visuel immédiat (optimiste UI)
+- **Réconciliation automatique** entre quantités attendues et scannées, avec détection des écarts (manquant, surplus, partiel)
+- **Temps réel cross-comptes** via Server-Sent Events : deux utilisateurs voient les modifications en moins d'une seconde (sessions, droits, configuration)
+- **Traçabilité complète** : chaque scan et chaque correction est horodaté et signé par opérateur
+- **Rapports exportables** : génération Excel et texte des écarts
+- **Contrôle d'accès** par rôle / droits fins pour sécuriser les opérations critiques (blocage, validation, export)
+- **Gestion robuste des sessions** : interception automatique des tokens expirés (401) → nettoyage du localStorage + redirection vers l'écran de connexion
+- **File de mutation fiable** : opérations en file d'attente avec snapshot optimiste, retry (1×), rollback immédiat et toast d'erreur clair ; les erreurs d'authentification ne sont pas retentées
+- **CSS local sans CDN** : Tailwind CSS compilé via PostCSS (v4), plus de dépendance externe, build de production autonome
+- **Déploiement Docker** industrialisé pour la reproductibilité et la maintenance
+
+---
+
+## Roadmap
+
+- [x] Pointage et réconciliation de base
+- [x] Authentification JWT + RBAC
+- [x] Persistance PostgreSQL
+- [x] Tableau de bord KPI avec widgets
+- [x] Export Excel des rapports
+- [x] Synchronisation temps réel (SSE) — sessions, droits, configuration
+- [x] File de mutation avec rollback + retry + gestion erreurs d'auth
+- [x] Notifications toast (succès, erreur, avertissement, info)
+- [x] Intercepteur 401 global — déconnexion automatique sur token expiré
+- [x] Build CSS local — suppression CDN Tailwind, compilation PostCSS v4
+- [x] Graphiques stables — minHeight sur tous les ResponsiveContainer
+- [ ] Import de packing list par drag & drop PDF
+- [ ] Mode hors-ligne (PWA + cache local)
+- [ ] Impression d'étiquettes palette
+
+---
+
+## Licence
+
+Projet interne — Usage confidentiel.

@@ -6,6 +6,7 @@ import { ImportInvoice } from './ImportInvoice';
 import { ExportTemplate } from './ExportTemplate';
 import { useAuth } from '../AuthContext';
 import { ManualEntryTable } from './ManualEntryTable';
+import { useToast } from '../components/Toast';
 
 interface Props {
     mode: AppMode;
@@ -17,6 +18,7 @@ interface Props {
 
 export const CreateSessionModal: React.FC<Props & { canImport: boolean }> = ({ mode, clients, suppliers, onClose, onCreate, canImport }) => {
     const { systemConfig, generateReference, generateDeliveryReference } = useAuth();
+    const { toast } = useToast();
     // Config based on mode
     const isDelivery = mode === 'DELIVERY';
     const title = isDelivery ? "Nouvelle Expédition" : "Nouvelle Réception";
@@ -138,7 +140,7 @@ export const CreateSessionModal: React.FC<Props & { canImport: boolean }> = ({ m
                 }
             } else {
                 if (manualItems.length === 0) {
-                    alert("Le tableau manuel doit contenir au moins une ligne valide.");
+                    toast("Le tableau manuel doit contenir au moins une ligne valide.", 'warning');
                     setIsProcessing(false);
                     return;
                 }
@@ -182,7 +184,7 @@ export const CreateSessionModal: React.FC<Props & { canImport: boolean }> = ({ m
 
         } catch (error) {
             console.error("Error processing file", error);
-            alert("Erreur lors de la lecture du fichier Excel. Vérifiez le format (Code, Ordre, Qté).");
+            toast("Erreur lors de la lecture du fichier Excel. Vérifiez le format (Code, Ordre, Qté).", 'error');
             setIsProcessing(false);
         }
     };

@@ -4,8 +4,8 @@ import { Role, FeatureRight, DEFAULT_RIGHTS, UserConfig } from '../types';
 import { useAuth } from '../AuthContext';
 import { api } from '../services/api';
 import { FormulaBuilder } from './FormulaBuilder';
-
 import { WidgetBuilder } from './WidgetBuilder';
+import { useToast } from '../components/Toast';
 
 type ConfigTab = 'Paramètres Système' | 'Droits d\'Accès' | 'Utilisateurs' | 'Gestion KPI';
 
@@ -83,6 +83,7 @@ const EmailActionConfig: React.FC<{ metadata: Record<string, any>; onChange: (m:
 
 export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights, setRights, users, setUsers }) => {
   const { systemConfig, setSystemConfig, userRole } = useAuth();
+  const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<ConfigTab>('Paramètres Système');
   const [isSaving, setIsSaving] = useState(false);
 
@@ -121,7 +122,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
       const userList = await api.users.list();
       setUsers(userList.map(u => ({ id: u.id, username: u.username, role: u.role })));
     } catch (err: any) {
-      alert(err.message || 'Erreur lors de la création');
+      toast(err.message || 'Erreur lors de la création', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -130,7 +131,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
   const removeUser = async (id: string) => {
     const user = users.find(u => u.id === id);
     if (user?.role === 'Administrateur') {
-      alert("Impossible de supprimer un compte Administrateur.");
+      toast("Impossible de supprimer un compte Administrateur.", 'warning');
       return;
     }
     if (!confirm(`Supprimer l'utilisateur ${user?.username} ?`)) return;
@@ -141,7 +142,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
       const userList = await api.users.list();
       setUsers(userList.map(u => ({ id: u.id, username: u.username, role: u.role })));
     } catch (err: any) {
-      alert(err.message || 'Erreur lors de la suppression');
+      toast(err.message || 'Erreur lors de la suppression', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -168,7 +169,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
       setUsers(userList.map(u => ({ id: u.id, username: u.username, role: u.role })));
       setEditingUserId(null);
     } catch (err: any) {
-      alert(err.message || 'Erreur lors de la modification');
+      toast(err.message || 'Erreur lors de la modification', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -232,7 +233,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
         kpiVisibility: kpiVis,
         customKpis: localCustomKpis
     });
-    alert('Paramètres système enregistrés avec succès.');
+    toast('Paramètres système enregistrés avec succès.', 'success');
   };
 
   return (

@@ -183,7 +183,13 @@ class SessionOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class SessionDetail(SessionOut):
+class SessionListOut(SessionOut):
+    total_expected_qty: float = 0
+    total_scanned_qty: float = 0
+    anomaly_count: int = 0
+
+
+class SessionDetail(SessionListOut):
     invoice_items: list[InvoiceItemOut] = []
     scanned_items: list[ScannedItemOut] = []
 
@@ -224,6 +230,17 @@ class CustomKpiOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# --- Role Rights ---
+class RightFeature(BaseModel):
+    id: str
+    name: str
+    roles: dict
+
+
+class RightsBulk(BaseModel):
+    rights: list[RightFeature]
+
+
 # --- Dashboard ---
 class DashboardStats(BaseModel):
     total_sessions: int
@@ -231,6 +248,7 @@ class DashboardStats(BaseModel):
     total_anomalies: int
     sessions_by_status: dict
     recent_sessions: list[dict]
+    sessions_summary: list[dict] = []
 
 
 # --- Report ---

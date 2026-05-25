@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import { FeatureRight, DEFAULT_RIGHTS, Role, UserConfig, SystemConfig } from './types';
 import { api, setAuthToken, clearAuthToken, getAuthToken } from './services/api';
+import { useMutationQueue } from './hooks/useMutationQueue';
+import { useSSE } from './hooks/useSSE';
 
 interface AuthContextType {
   user: string | null;
@@ -46,10 +48,63 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     };
     return saved ? { ...defaultConfig, ...JSON.parse(saved) } : defaultConfig;
   });
+  const { enqueue } = useMutationQueue();
 
   useEffect(() => {
     localStorage.setItem('systemConfig', JSON.stringify(systemConfig));
   }, [systemConfig]);
+
+  const fetchRights = async () => {
+    try {
+      const rightsList = await api.config.getRights();
+      if (rightsList.length > 0) {
+        setRights(rightsList.map(r => ({
+          id: r.id,
+          name: r.name,
+          roles: r.roles as Record<Role, boolean>,
+        })));
+      }
+    } catch (err) {
+      console.error('Failed to fetch rights:', err);
+    }
+  };
+
+  const fetchSystemConfig = async () => {
+    try {
+      const configData = await api.config.get();
+      if (configData.system && typeof configData.system === 'object') {
+        setSystemConfig(prev => ({ ...prev, ...configData.system }));
+      }
+    } catch (err) {
+      console.error('Failed to fetch system config:', err);
+    }
+  };
+
+  const syncRights = async (newRights: FeatureRight[]) => {
+    const snapshot = [...rights];
+    setRights(newRights);
+    enqueue({
+      id: 'sync-rights',
+      execute: () => api.config.saveRights(newRights.map(r => ({ id: r.id, name: r.name, roles: r.roles }))),
+      snapshot,
+      rollback: (s: FeatureRight[]) => setRights(s),
+    });
+  };
+
+  const syncSystemConfig = async (newConfig: SystemConfig) => {
+    const snapshot = { ...systemConfig };
+    setSystemConfig(newConfig);
+    localStorage.setItem('systemConfig', JSON.stringify(newConfig));
+    enqueue({
+      id: 'sync-config',
+      execute: () => api.config.save({ system: newConfig }),
+      snapshot,
+      rollback: (s: SystemConfig) => {
+        setSystemConfig(s);
+        localStorage.setItem('systemConfig', JSON.stringify(s));
+      },
+    });
+  };
 
   useEffect(() => {
     const token = getAuthToken();
@@ -60,9 +115,17 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         setUser(parsed.username);
         setUserRole(parsed.role as Role);
         fetchUsers();
+        fetchRights();
+        fetchSystemConfig();
       }
     }
   }, []);
+
+  // SSE real-time sync + safety polling (60s fallback)
+  useSSE({
+    onConfigChanged: fetchSystemConfig,
+    onRightsChanged: fetchRights,
+  });
 
   const fetchUsers = async () => {
     try {
@@ -82,7 +145,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setUser(response.user.username);
       setUserRole(response.user.role as Role);
       localStorage.setItem('auth_user', JSON.stringify(response.user));
-      await fetchUsers();
+      await Promise.all([fetchUsers(), fetchRights(), fetchSystemConfig()]);
       return response.user;
     } catch (err: any) {
       setError(err.message || 'Erreur de connexion');
@@ -128,7 +191,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   return (
-    <AuthContext.Provider value={{ user, userRole, setUserRole, hasRight, rights, setRights, users, setUsers, systemConfig, setSystemConfig, generateReference, generateDeliveryReference, login, logout, isLoading, error }}>
+    <AuthContext.Provider value={{ user, userRole, setUserRole, hasRight, rights, setRights: syncRights, users, setUsers, systemConfig, setSystemConfig: syncSystemConfig, generateReference, generateDeliveryReference, login, logout, isLoading, error }}>
       {children}
     </AuthContext.Provider>
   );

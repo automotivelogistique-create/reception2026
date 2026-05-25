@@ -7,19 +7,40 @@ function getHeaders(): Record<string, string> {
   return headers;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: { ...getHeaders(), ...options.headers },
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || `HTTP ${res.status}`);
+async function request<T>(path: string, options: RequestInit = {}, retries = 2): Promise<T> {
+  const lastErr: Error[] = [];
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers: { ...getHeaders(), ...options.headers },
+      });
+      if (res.status === 401 && !path.includes('/api/auth/login')) {
+        localStorage.removeItem('auth_token');
+        localStorage.removeItem('auth_user');
+        window.location.reload();
+        throw new Error('Session expirée');
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(err.detail || `HTTP ${res.status}`);
+      }
+      if (res.status === 204) return undefined as T;
+      return res.json();
+    } catch (err) {
+      lastErr.push(err as Error);
+      if (attempt < retries && isRetryable(err)) {
+        await new Promise(r => setTimeout(r, attempt * 1000));
+      }
+    }
   }
+  throw lastErr[lastErr.length - 1];
+}
 
-  if (res.status === 204) return undefined as T;
-  return res.json();
+function isRetryable(err: any): boolean {
+  if (err instanceof TypeError) return true;
+  const status = err.message?.startsWith('HTTP ') ? parseInt(err.message.slice(5)) : 0;
+  return [502, 503, 504, 429].includes(status);
 }
 
 export const api = {
@@ -72,6 +93,9 @@ export const api = {
   config: {
     get: () => request<Record<string, any>>('/api/config/'),
     save: (config: Record<string, any>) => request<Record<string, any>>('/api/config/', { method: 'PUT', body: JSON.stringify({ config }) }),
+    getRights: () => request<Array<{ id: string; name: string; roles: Record<string, boolean> }>>('/api/config/rights'),
+    saveRights: (rights: Array<{ id: string; name: string; roles: Record<string, boolean> }>) =>
+      request<Array<{ id: string; name: string; roles: Record<string, boolean> }>>('/api/config/rights', { method: 'PUT', body: JSON.stringify({ rights }) }),
   },
 
   dashboard: {
@@ -114,6 +138,9 @@ export interface SessionApi {
   third_party_type: string | null;
   status: string;
   palette_count: number;
+  total_expected_qty?: number;
+  total_scanned_qty?: number;
+  anomaly_count?: number;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -202,6 +229,20 @@ export interface DashboardStatsApi {
     status: string;
     type: string;
     created_at: string;
+    total_expected_qty?: number;
+    total_scanned_qty?: number;
+    anomaly_count?: number;
+  }>;
+  sessions_summary: Array<{
+    id: string;
+    reference: string;
+    third_party: string;
+    status: string;
+    type: string;
+    created_at: string;
+    total_expected_qty: number;
+    total_scanned_qty: number;
+    anomaly_count: number;
   }>;
 }
 

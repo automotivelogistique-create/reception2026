@@ -1,5 +1,6 @@
 import React, { useState, useRef, useMemo } from 'react';
 import { Save, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { useToast } from '../components/Toast';
 
 interface FormulaBuilderProps {
   onSave?: (name: string, type: string, formula: string) => void;
@@ -31,6 +32,7 @@ export const FormulaBuilder: React.FC<FormulaBuilderProps> = ({ onSave, fields =
   const [formula, setFormula] = useState('');
   const [cursorPos, setCursorPos] = useState<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const { toast } = useToast();
   
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
 
@@ -100,11 +102,11 @@ export const FormulaBuilder: React.FC<FormulaBuilderProps> = ({ onSave, fields =
 
   const handleSave = () => {
     if (!name.trim()) {
-        alert("Veuillez saisir un nom de KPI.");
+        toast("Veuillez saisir un nom de KPI.", 'warning');
         return;
     }
     if (!validation.isValid) {
-        alert("Veuillez corriger la formule avant de sauvegarder.");
+        toast("Veuillez corriger la formule avant de sauvegarder.", 'error');
         return;
     }
     if (onSave) {

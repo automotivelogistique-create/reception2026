@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -6,19 +6,77 @@ from uuid import UUID
 
 from database import get_db
 from models import Session as SessionModel, InvoiceItem, ScannedItem
-from schemas import SessionCreate, SessionUpdate, SessionOut, SessionDetail, InvoiceItemOut, ScannedItemOut, InvoiceItemCreate, ScannedItemCreate
+from schemas import SessionCreate, SessionUpdate, SessionOut, SessionListOut, SessionDetail, InvoiceItemOut, ScannedItemOut, InvoiceItemCreate, ScannedItemCreate
 from auth import get_current_user_optional
 from models import User
+from routes.events import get_event_bus, EventBus
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
 
-@router.get("/", response_model=list[SessionOut])
+@router.get("/", response_model=list[SessionListOut])
 async def list_sessions(db: AsyncSession = Depends(get_db), user=Depends(get_current_user_optional)):
     result = await db.execute(
         select(SessionModel).order_by(SessionModel.created_at.desc())
     )
     sessions = result.scalars().all()
+
+    # Compute totals for each session
+    session_ids = [s.id for s in sessions]
+    if session_ids:
+        # Bulk fetch invoice item totals
+        items_result = await db.execute(
+            select(InvoiceItem.session_id, func.sum(InvoiceItem.expected_qty).label("total_expected"))
+            .where(InvoiceItem.session_id.in_(session_ids))
+            .group_by(InvoiceItem.session_id)
+        )
+        items_totals = {row.session_id: row.total_expected for row in items_result}
+
+        # Bulk fetch scan totals
+        scans_result = await db.execute(
+            select(ScannedItem.session_id, func.sum(ScannedItem.quantity).label("total_scanned"))
+            .where(ScannedItem.session_id.in_(session_ids))
+            .group_by(ScannedItem.session_id)
+        )
+        scans_totals = {row.session_id: row.total_scanned for row in scans_result}
+
+        # Bulk fetch per-item scan counts for anomaly detection
+        items_all = await db.execute(
+            select(InvoiceItem).where(InvoiceItem.session_id.in_(session_ids))
+        )
+        items_all_list = items_all.scalars().all()
+
+        scans_all = await db.execute(
+            select(ScannedItem).where(ScannedItem.session_id.in_(session_ids))
+        )
+        scans_all_list = scans_all.scalars().all()
+
+        # Build scan map per session: (code, order_number) -> total qty
+        scan_map_by_session = {}
+        for scan in scans_all_list:
+            key = f"{scan.code}|{scan.order_number or 'DEFAULT'}"
+            if scan.session_id not in scan_map_by_session:
+                scan_map_by_session[scan.session_id] = {}
+            scan_map_by_session[scan.session_id][key] = scan_map_by_session[scan.session_id].get(key, 0) + scan.quantity
+
+        anomaly_counts = {}
+        for item in items_all_list:
+            key = f"{item.code}|{item.order_number or 'DEFAULT'}"
+            session_scan_map = scan_map_by_session.get(item.session_id, {})
+            scanned_qty = session_scan_map.get(key, 0)
+            if scanned_qty != item.expected_qty:
+                anomaly_counts[item.session_id] = anomaly_counts.get(item.session_id, 0) + 1
+
+        # Attach computed fields
+        result_list = []
+        for s in sessions:
+            result_list.append({
+                **{c.name: getattr(s, c.name) for c in s.__table__.columns},
+                "total_expected_qty": float(items_totals.get(s.id, 0)),
+                "total_scanned_qty": float(scans_totals.get(s.id, 0)),
+                "anomaly_count": anomaly_counts.get(s.id, 0),
+            })
+        return result_list
     return sessions
 
 
@@ -36,7 +94,7 @@ async def get_session(session_id: UUID, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/", response_model=SessionOut, status_code=status.HTTP_201_CREATED)
-async def create_session(data: SessionCreate, db: AsyncSession = Depends(get_db), user=Depends(get_current_user_optional)):
+async def create_session(data: SessionCreate, db: AsyncSession = Depends(get_db), user=Depends(get_current_user_optional), bus: EventBus = Depends(get_event_bus)):
     session = SessionModel(
         type=data.type,
         reference=data.reference,
@@ -64,11 +122,12 @@ async def create_session(data: SessionCreate, db: AsyncSession = Depends(get_db)
 
     await db.commit()
     await db.refresh(session)
+    await bus.publish("sessions_changed", {"session_id": str(session.id)})
     return session
 
 
 @router.put("/{session_id}", response_model=SessionOut)
-async def update_session(session_id: UUID, data: SessionUpdate, db: AsyncSession = Depends(get_db)):
+async def update_session(session_id: UUID, data: SessionUpdate, db: AsyncSession = Depends(get_db), bus: EventBus = Depends(get_event_bus)):
     result = await db.execute(select(SessionModel).where(SessionModel.id == session_id))
     session = result.scalar_one_or_none()
     if not session:
@@ -81,21 +140,23 @@ async def update_session(session_id: UUID, data: SessionUpdate, db: AsyncSession
 
     await db.commit()
     await db.refresh(session)
+    await bus.publish("sessions_changed", {"session_id": str(session_id)})
     return session
 
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_session(session_id: UUID, db: AsyncSession = Depends(get_db)):
+async def delete_session(session_id: UUID, db: AsyncSession = Depends(get_db), bus: EventBus = Depends(get_event_bus)):
     result = await db.execute(select(SessionModel).where(SessionModel.id == session_id))
     session = result.scalar_one_or_none()
     if not session:
         raise HTTPException(status_code=404, detail="Session non trouvee")
     await db.delete(session)
     await db.commit()
+    await bus.publish("sessions_changed", {"session_id": str(session_id)})
 
 
 @router.post("/{session_id}/items", response_model=InvoiceItemOut, status_code=status.HTTP_201_CREATED)
-async def add_invoice_item(session_id: UUID, data: InvoiceItemCreate, db: AsyncSession = Depends(get_db)):
+async def add_invoice_item(session_id: UUID, data: InvoiceItemCreate, db: AsyncSession = Depends(get_db), bus: EventBus = Depends(get_event_bus)):
     result = await db.execute(select(SessionModel).where(SessionModel.id == session_id))
     session = result.scalar_one_or_none()
     if not session:
@@ -114,11 +175,12 @@ async def add_invoice_item(session_id: UUID, data: InvoiceItemCreate, db: AsyncS
     db.add(item)
     await db.commit()
     await db.refresh(item)
+    await bus.publish("sessions_changed", {"session_id": str(session_id)})
     return item
 
 
 @router.post("/{session_id}/scans", response_model=ScannedItemOut, status_code=status.HTTP_201_CREATED)
-async def add_scan(session_id: UUID, data: ScannedItemCreate, db: AsyncSession = Depends(get_db)):
+async def add_scan(session_id: UUID, data: ScannedItemCreate, db: AsyncSession = Depends(get_db), bus: EventBus = Depends(get_event_bus)):
     result = await db.execute(select(SessionModel).where(SessionModel.id == session_id))
     session = result.scalar_one_or_none()
     if not session:
@@ -138,6 +200,7 @@ async def add_scan(session_id: UUID, data: ScannedItemCreate, db: AsyncSession =
     db.add(scan)
     await db.commit()
     await db.refresh(scan)
+    await bus.publish("session_scanned", {"session_id": str(session_id)})
     return scan
 
 

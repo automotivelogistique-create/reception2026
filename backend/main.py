@@ -1,20 +1,76 @@
 import asyncio
+import logging
+import signal
+import sys
 from contextlib import asynccontextmanager
+from datetime import datetime
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-import os
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from database import engine, async_session
 from models import Base
+from config import get_settings
+from sqlalchemy import select
 
-from routes import auth, sessions, articles, clients, suppliers, config, dashboard, reports, users
+from routes import auth, sessions, articles, clients, suppliers, config, dashboard, reports, users, events
+from routes.events import EventBus
+
+
+class RequestIDMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        request_id = request.headers.get("X-Request-ID", f"req_{id(request)}")
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-XSS-Protection"] = "1; mode=block"
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        return response
+
+
+class StructuredLoggingFilter(logging.Filter):
+    def filter(self, record):
+        record.timestamp = datetime.utcnow().isoformat()
+        return True
+
+
+def setup_logging(level: str = "info"):
+    logger = logging.getLogger("logistique")
+    logger.setLevel(getattr(logging, level.upper(), logging.INFO))
+
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter(
+        '{"timestamp":"%(timestamp)s","level":"%(levelname)s","logger":"%(name)s","message":"%(message)s"}'
+    ))
+    handler.addFilter(StructuredLoggingFilter())
+    logger.addHandler(handler)
+
+    uvicorn_logger = logging.getLogger("uvicorn")
+    uvicorn_logger.addHandler(handler)
+
+    return logger
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    logger = app.state.logger
+    logger.info("Starting Logistique API", extra={"version": "1.0.0"})
+
+    app.state.event_bus = EventBus()
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        logger.info("Database initialized")
 
     async with async_session() as db:
         from sqlalchemy import select
@@ -31,19 +87,71 @@ async def lifespan(app: FastAPI):
             for username, password, role in defaults:
                 db.add(User(username=username, password_hash=get_password_hash(password), role=role))
             await db.commit()
+            logger.info("Default users created")
 
     yield
 
+    logger.info("Shutting down Logistique API")
+    await engine.dispose()
 
-app = FastAPI(title="Logistique API", version="1.0.0", lifespan=lifespan)
 
+settings = get_settings()
+logger = setup_logging(settings.log_level)
+
+app = FastAPI(
+    title="Logistique API",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.state.logger = logger
+
+app.add_middleware(RequestIDMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+    expose_headers=["X-Request-ID"],
 )
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    request_id = request.headers.get("X-Request-ID", "unknown")
+    logger.error(
+        "Unhandled exception",
+        extra={
+            "request_id": request_id,
+            "method": request.method,
+            "path": str(request.url.path),
+            "error": str(exc),
+        },
+    )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "title": "INTERNAL_ERROR",
+            "status": 500,
+            "detail": "Une erreur interne est survenue",
+            "request_id": request_id,
+        },
+    )
+
+
+@app.exception_handler(404)
+async def not_found_handler(request: Request, exc):
+    return JSONResponse(
+        status_code=404,
+        content={
+            "title": "NOT_FOUND",
+            "status": 404,
+            "detail": "Ressource non trouvee",
+        },
+    )
+
 
 app.include_router(auth.router)
 app.include_router(sessions.router)
@@ -54,8 +162,31 @@ app.include_router(config.router)
 app.include_router(dashboard.router)
 app.include_router(reports.router)
 app.include_router(users.router)
+app.include_router(events.router)
 
 
 @app.get("/api/health")
 async def health_check():
     return {"status": "ok", "version": "1.0.0"}
+
+
+@app.get("/api/ready")
+async def readiness_check():
+    try:
+        async with async_session() as db:
+            await db.execute(select(1))
+        return {"status": "ok", "database": "connected"}
+    except Exception as e:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "degraded", "database": str(e)},
+        )
+
+
+def graceful_shutdown(signum, frame):
+    logger.info(f"Received signal {signum}, shutting down gracefully")
+    sys.exit(0)
+
+
+signal.signal(signal.SIGTERM, graceful_shutdown)
+signal.signal(signal.SIGINT, graceful_shutdown)
