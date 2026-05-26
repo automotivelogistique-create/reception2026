@@ -6,6 +6,7 @@ from uuid import UUID
 from database import get_db
 from models import Session as SessionModel, InvoiceItem, ScannedItem
 from schemas import ReportResponse
+from auth import require_right
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
@@ -84,7 +85,7 @@ def generate_report_text(invoice_items: list, scanned_items: list, palette_count
 
 
 @router.get("/{session_id}", response_model=ReportResponse)
-async def generate_report(session_id: UUID, db: AsyncSession = Depends(get_db)):
+async def generate_report(session_id: UUID, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("generate_report"))):
     result = await db.execute(select(SessionModel).where(SessionModel.id == session_id))
     session = result.scalar_one_or_none()
     if not session:

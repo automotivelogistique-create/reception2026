@@ -6,12 +6,13 @@ from uuid import UUID
 from database import get_db
 from models import Article
 from schemas import ArticleCreate, ArticleOut
+from auth import require_right, get_current_user
 
 router = APIRouter(prefix="/api/articles", tags=["articles"])
 
 
 @router.get("/", response_model=list[ArticleOut])
-async def list_articles(q: str = Query(""), db: AsyncSession = Depends(get_db)):
+async def list_articles(q: str = Query(""), db: AsyncSession = Depends(get_db), current_user=Depends(get_current_user)):
     stmt = select(Article).order_by(Article.code)
     if q:
         stmt = stmt.where(Article.code.ilike(f"%{q}%") | Article.designation.ilike(f"%{q}%"))
@@ -20,7 +21,7 @@ async def list_articles(q: str = Query(""), db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/", response_model=ArticleOut, status_code=201)
-async def create_article(data: ArticleCreate, db: AsyncSession = Depends(get_db)):
+async def create_article(data: ArticleCreate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("manage_articles"))):
     article = Article(
         code=data.code,
         designation=data.designation,
@@ -34,7 +35,7 @@ async def create_article(data: ArticleCreate, db: AsyncSession = Depends(get_db)
 
 
 @router.delete("/{article_id}", status_code=204)
-async def delete_article(article_id: UUID, db: AsyncSession = Depends(get_db)):
+async def delete_article(article_id: UUID, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("manage_articles"))):
     result = await db.execute(select(Article).where(Article.id == article_id))
     article = result.scalar_one_or_none()
     if not article:

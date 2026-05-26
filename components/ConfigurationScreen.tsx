@@ -82,7 +82,7 @@ const EmailActionConfig: React.FC<{ metadata: Record<string, any>; onChange: (m:
 );
 
 export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights, setRights, users, setUsers }) => {
-  const { systemConfig, setSystemConfig, userRole } = useAuth();
+  const { systemConfig, setSystemConfig, userRole, hasRight } = useAuth();
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<ConfigTab>('Paramètres Système');
   const [isSaving, setIsSaving] = useState(false);
@@ -102,6 +102,14 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
   const [editUsername, setEditUsername] = useState('');
   const [editPassword, setEditPassword] = useState('');
   const [editRole, setEditRole] = useState<Role>('Magasinier');
+
+  const tabRights: Record<ConfigTab, string> = {
+    'Droits d\'Accès': 'access_settings',
+    'Gestion KPI': 'manage_kpis',
+    'Paramètres Système': 'system_config',
+    'Utilisateurs': 'manage_users',
+  };
+  const allowedTabs = (Object.keys(tabRights) as ConfigTab[]).filter(t => hasRight(tabRights[t]));
 
   const [receptionTime, setReceptionTime] = useState(15); // in minutes
   const [receptionPrefix, setReceptionPrefix] = useState(systemConfig.receptionPrefix);
@@ -248,7 +256,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
             </div>
             
             <div className="flex border-b border-slate-200">
-                {(['Droits d\'Accès', 'Gestion KPI', 'Paramètres Système', 'Utilisateurs'] as ConfigTab[]).map(tab => (
+                {allowedTabs.map(tab => (
                     <button
                         key={tab}
                         onClick={() => setActiveTab(tab)}
@@ -264,7 +272,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
             </div>
         </div>
 
-        {activeTab === 'Droits d\'Accès' && (
+        {activeTab === 'Droits d\'Accès' && hasRight('access_settings') && (
             <section className="bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden">
                 <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50 shadow-sm">
                     <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
@@ -314,7 +322,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
             </section>
         )}
 
-        {activeTab === 'Utilisateurs' && (
+        {activeTab === 'Utilisateurs' && hasRight('manage_users') && (
             <section className="bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden">
                 <div className="p-6 border-b border-slate-100 flex items-center gap-2 bg-slate-50">
                     <Users size={20} className="text-indigo-600" />
@@ -491,7 +499,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
             </section>
         )}
 
-        {activeTab === 'Paramètres Système' && (
+        {activeTab === 'Paramètres Système' && hasRight('system_config') && (
             <section className="bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden">
                 <div className="p-6 border-b border-slate-100 flex items-center gap-2 bg-slate-50">
                     <Clock size={20} className="text-indigo-600" />
@@ -615,7 +623,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
             </section>
         )}
 
-        {activeTab === 'Gestion KPI' && (
+        {activeTab === 'Gestion KPI' && hasRight('manage_kpis') && (
             <section className="bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden">
                 <div className="p-6 border-b border-slate-100 flex items-center justify-between bg-slate-50">
                     <div className="flex items-center gap-2">

@@ -1,11 +1,13 @@
-import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
+import React, { createContext, useContext, useState, ReactNode, useEffect, useRef } from 'react';
 import { FeatureRight, DEFAULT_RIGHTS, Role, UserConfig, SystemConfig } from './types';
 import { api, setAuthToken, clearAuthToken, getAuthToken } from './services/api';
-import { useMutationQueue } from './hooks/useMutationQueue';
 import { useSSE } from './hooks/useSSE';
+import { useToast } from './components/Toast';
+import { debounce } from './utils/debounce';
 
 interface AuthContextType {
   user: string | null;
+  token: string | null;
   userRole: Role;
   setUserRole: (role: Role) => void;
   hasRight: (featureId: string) => boolean;
@@ -27,6 +29,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(getAuthToken());
   const [userRole, setUserRole] = useState<Role>('Magasinier');
   const [rights, setRights] = useState<FeatureRight[]>(DEFAULT_RIGHTS);
   const [users, setUsers] = useState<UserConfig[]>([]);
@@ -48,7 +51,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     };
     return saved ? { ...defaultConfig, ...JSON.parse(saved) } : defaultConfig;
   });
-  const { enqueue } = useMutationQueue();
+  const { toast } = useToast();
+  const rightsRef = useRef(rights);
+  rightsRef.current = rights;
+  const systemConfigRef = useRef(systemConfig);
+  systemConfigRef.current = systemConfig;
 
   useEffect(() => {
     localStorage.setItem('systemConfig', JSON.stringify(systemConfig));
@@ -80,31 +87,35 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   };
 
-  const syncRights = async (newRights: FeatureRight[]) => {
-    const snapshot = [...rights];
-    setRights(newRights);
-    enqueue({
-      id: 'sync-rights',
-      execute: () => api.config.saveRights(newRights.map(r => ({ id: r.id, name: r.name, roles: r.roles }))),
-      snapshot,
-      rollback: (s: FeatureRight[]) => setRights(s),
-    });
-  };
+  const syncRightsRef = useRef(
+    debounce(async (newRights: FeatureRight[]) => {
+      const snapshot = [...rightsRef.current];
+      setRights(newRights);
+      try {
+        await api.config.saveRights(
+          newRights.map(r => ({ id: r.id, name: r.name, roles: r.roles }))
+        );
+      } catch (err) {
+        setRights(snapshot);
+        toast(`Erreur droits : ${(err as Error).message}`, 'error');
+      }
+    }, 300)
+  );
 
-  const syncSystemConfig = async (newConfig: SystemConfig) => {
-    const snapshot = { ...systemConfig };
-    setSystemConfig(newConfig);
-    localStorage.setItem('systemConfig', JSON.stringify(newConfig));
-    enqueue({
-      id: 'sync-config',
-      execute: () => api.config.save({ system: newConfig }),
-      snapshot,
-      rollback: (s: SystemConfig) => {
-        setSystemConfig(s);
-        localStorage.setItem('systemConfig', JSON.stringify(s));
-      },
-    });
-  };
+  const syncSystemConfigRef = useRef(
+    debounce(async (newConfig: SystemConfig) => {
+      const snapshot = { ...systemConfigRef.current };
+      setSystemConfig(newConfig);
+      localStorage.setItem('systemConfig', JSON.stringify(newConfig));
+      try {
+        await api.config.save({ system: newConfig });
+      } catch (err) {
+        setSystemConfig(snapshot);
+        localStorage.setItem('systemConfig', JSON.stringify(snapshot));
+        toast(`Erreur configuration : ${(err as Error).message}`, 'error');
+      }
+    }, 300)
+  );
 
   useEffect(() => {
     const token = getAuthToken();
@@ -121,11 +132,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, []);
 
-  // SSE real-time sync + safety polling (60s fallback)
+  // SSE real-time sync + safety polling (15s fallback)
   useSSE({
     onConfigChanged: fetchSystemConfig,
     onRightsChanged: fetchRights,
-  });
+  }, token, 15000);
 
   const fetchUsers = async () => {
     try {
@@ -142,6 +153,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     try {
       const response = await api.auth.login(username, password);
       setAuthToken(response.token);
+      setToken(response.token);
       setUser(response.user.username);
       setUserRole(response.user.role as Role);
       localStorage.setItem('auth_user', JSON.stringify(response.user));
@@ -157,6 +169,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const logout = () => {
     clearAuthToken();
+    setToken(null);
     localStorage.removeItem('auth_user');
     setUser(null);
     setUserRole('Magasinier');
@@ -191,7 +204,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   return (
-    <AuthContext.Provider value={{ user, userRole, setUserRole, hasRight, rights, setRights: syncRights, users, setUsers, systemConfig, setSystemConfig: syncSystemConfig, generateReference, generateDeliveryReference, login, logout, isLoading, error }}>
+    <AuthContext.Provider value={{ user, token, userRole, setUserRole, hasRight, rights, setRights: syncRightsRef.current, users, setUsers, systemConfig, setSystemConfig: syncSystemConfigRef.current, generateReference, generateDeliveryReference, login, logout, isLoading, error }}>
       {children}
     </AuthContext.Provider>
   );

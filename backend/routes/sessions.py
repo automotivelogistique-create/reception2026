@@ -7,7 +7,7 @@ from uuid import UUID
 from database import get_db
 from models import Session as SessionModel, InvoiceItem, ScannedItem
 from schemas import SessionCreate, SessionUpdate, SessionOut, SessionListOut, SessionDetail, InvoiceItemOut, ScannedItemOut, InvoiceItemCreate, ScannedItemCreate
-from auth import get_current_user_optional
+from auth import get_current_user, require_right
 from models import User
 from routes.events import get_event_bus, EventBus
 
@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
 
 @router.get("/", response_model=list[SessionListOut])
-async def list_sessions(db: AsyncSession = Depends(get_db), user=Depends(get_current_user_optional)):
+async def list_sessions(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     result = await db.execute(
         select(SessionModel).order_by(SessionModel.created_at.desc())
     )
@@ -81,7 +81,7 @@ async def list_sessions(db: AsyncSession = Depends(get_db), user=Depends(get_cur
 
 
 @router.get("/{session_id}", response_model=SessionDetail)
-async def get_session(session_id: UUID, db: AsyncSession = Depends(get_db)):
+async def get_session(session_id: UUID, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     result = await db.execute(
         select(SessionModel)
         .options(selectinload(SessionModel.invoice_items), selectinload(SessionModel.scanned_items))
@@ -94,7 +94,7 @@ async def get_session(session_id: UUID, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/", response_model=SessionOut, status_code=status.HTTP_201_CREATED)
-async def create_session(data: SessionCreate, db: AsyncSession = Depends(get_db), user=Depends(get_current_user_optional), bus: EventBus = Depends(get_event_bus)):
+async def create_session(data: SessionCreate, db: AsyncSession = Depends(get_db), user=Depends(require_right("create_session")), bus: EventBus = Depends(get_event_bus)):
     session = SessionModel(
         type=data.type,
         reference=data.reference,
@@ -127,7 +127,7 @@ async def create_session(data: SessionCreate, db: AsyncSession = Depends(get_db)
 
 
 @router.put("/{session_id}", response_model=SessionOut)
-async def update_session(session_id: UUID, data: SessionUpdate, db: AsyncSession = Depends(get_db), bus: EventBus = Depends(get_event_bus)):
+async def update_session(session_id: UUID, data: SessionUpdate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("change_status")), bus: EventBus = Depends(get_event_bus)):
     result = await db.execute(select(SessionModel).where(SessionModel.id == session_id))
     session = result.scalar_one_or_none()
     if not session:
@@ -145,7 +145,7 @@ async def update_session(session_id: UUID, data: SessionUpdate, db: AsyncSession
 
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_session(session_id: UUID, db: AsyncSession = Depends(get_db), bus: EventBus = Depends(get_event_bus)):
+async def delete_session(session_id: UUID, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("delete_session")), bus: EventBus = Depends(get_event_bus)):
     result = await db.execute(select(SessionModel).where(SessionModel.id == session_id))
     session = result.scalar_one_or_none()
     if not session:
@@ -156,7 +156,7 @@ async def delete_session(session_id: UUID, db: AsyncSession = Depends(get_db), b
 
 
 @router.post("/{session_id}/items", response_model=InvoiceItemOut, status_code=status.HTTP_201_CREATED)
-async def add_invoice_item(session_id: UUID, data: InvoiceItemCreate, db: AsyncSession = Depends(get_db), bus: EventBus = Depends(get_event_bus)):
+async def add_invoice_item(session_id: UUID, data: InvoiceItemCreate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("import_invoice")), bus: EventBus = Depends(get_event_bus)):
     result = await db.execute(select(SessionModel).where(SessionModel.id == session_id))
     session = result.scalar_one_or_none()
     if not session:
@@ -180,7 +180,7 @@ async def add_invoice_item(session_id: UUID, data: InvoiceItemCreate, db: AsyncS
 
 
 @router.post("/{session_id}/scans", response_model=ScannedItemOut, status_code=status.HTTP_201_CREATED)
-async def add_scan(session_id: UUID, data: ScannedItemCreate, db: AsyncSession = Depends(get_db), bus: EventBus = Depends(get_event_bus)):
+async def add_scan(session_id: UUID, data: ScannedItemCreate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("scan_items")), bus: EventBus = Depends(get_event_bus)):
     result = await db.execute(select(SessionModel).where(SessionModel.id == session_id))
     session = result.scalar_one_or_none()
     if not session:
@@ -205,7 +205,7 @@ async def add_scan(session_id: UUID, data: ScannedItemCreate, db: AsyncSession =
 
 
 @router.get("/{session_id}/stats")
-async def get_session_stats(session_id: UUID, db: AsyncSession = Depends(get_db)):
+async def get_session_stats(session_id: UUID, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     items_result = await db.execute(select(InvoiceItem).where(InvoiceItem.session_id == session_id))
     items = items_result.scalars().all()
 

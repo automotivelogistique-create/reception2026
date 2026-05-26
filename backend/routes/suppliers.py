@@ -6,18 +6,19 @@ from uuid import UUID
 from database import get_db
 from models import Supplier
 from schemas import SupplierCreate, SupplierOut
+from auth import require_right, get_current_user
 
 router = APIRouter(prefix="/api/suppliers", tags=["suppliers"])
 
 
 @router.get("/", response_model=list[SupplierOut])
-async def list_suppliers(db: AsyncSession = Depends(get_db)):
+async def list_suppliers(db: AsyncSession = Depends(get_db), current_user=Depends(get_current_user)):
     result = await db.execute(select(Supplier).order_by(Supplier.name))
     return result.scalars().all()
 
 
 @router.post("/", response_model=SupplierOut, status_code=201)
-async def create_supplier(data: SupplierCreate, db: AsyncSession = Depends(get_db)):
+async def create_supplier(data: SupplierCreate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("manage_suppliers"))):
     supplier = Supplier(
         code=data.code,
         name=data.name,
@@ -33,7 +34,7 @@ async def create_supplier(data: SupplierCreate, db: AsyncSession = Depends(get_d
 
 
 @router.put("/{supplier_id}", response_model=SupplierOut)
-async def update_supplier(supplier_id: UUID, data: SupplierCreate, db: AsyncSession = Depends(get_db)):
+async def update_supplier(supplier_id: UUID, data: SupplierCreate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("manage_suppliers"))):
     result = await db.execute(select(Supplier).where(Supplier.id == supplier_id))
     supplier = result.scalar_one_or_none()
     if not supplier:
@@ -52,7 +53,7 @@ async def update_supplier(supplier_id: UUID, data: SupplierCreate, db: AsyncSess
 
 
 @router.delete("/{supplier_id}", status_code=204)
-async def delete_supplier(supplier_id: UUID, db: AsyncSession = Depends(get_db)):
+async def delete_supplier(supplier_id: UUID, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("manage_suppliers"))):
     result = await db.execute(select(Supplier).where(Supplier.id == supplier_id))
     supplier = result.scalar_one_or_none()
     if not supplier:

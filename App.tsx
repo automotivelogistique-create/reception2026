@@ -24,7 +24,7 @@ import * as XLSX from 'xlsx';
 import { MainDashboard } from './components/MainDashboard';
 
 export default function App() {
-  const { user, userRole, setUserRole, hasRight, rights, setRights, users, setUsers, login, logout, isLoading: authLoading, error: authError } = useAuth();
+  const { user, token, userRole, setUserRole, hasRight, rights, setRights, users, setUsers, login, logout, isLoading: authLoading, error: authError } = useAuth();
   const { enqueue, clearQueue } = useMutationQueue();
   const { toast } = useToast();
   const [appMode, setAppMode] = useState<AppMode | null>(null);
@@ -40,7 +40,7 @@ export default function App() {
   const [showConfiguration, setShowConfiguration] = useState(false);
   const [apiLoading, setApiLoading] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
-  const canEdit = hasRight('edit');
+  const canEdit = hasRight('edit_quantities');
   const [activeTab, setActiveTab] = useState<Tab>(Tab.RECEIPT);
   const [currentPalette, setCurrentPalette] = useState<string>('PAL-001'); 
   const [isCreatingPalette, setIsCreatingPalette] = useState(false);
@@ -322,7 +322,7 @@ export default function App() {
 
   // -- REFETCH HELPERS FOR SSE --
   const refetchSessions = useCallback(async () => {
-    if (!user || sessionMeta) return;
+    if (!user) return;
     try {
       const sessionList = await api.sessions.list();
       setSessions(prev => {
@@ -383,7 +383,7 @@ export default function App() {
   useSSE({
     onSessionsChanged: refetchSessions,
     onSessionScanned: refetchSessionDetail,
-  });
+  }, token, 15000);
 
   // -- HANDLERS --
   const handleLogin = async (username: string, password: string, role: string) => {
@@ -785,14 +785,18 @@ export default function App() {
                  
                  {/* Right Actions */}
                  <div className="flex items-center gap-3">
-                    <button onClick={() => setShowArticleDb(true)} className="flex items-center gap-2 text-slate-600 hover:text-sky-600 px-3 py-1.5 rounded-lg hover:bg-sky-50 transition-colors text-sm font-medium">
-                        <Database size={18} />
-                        <span className="hidden md:inline">Base Articles</span>
-                    </button>
-                    <button onClick={() => setShowThirdPartyModal(true)} className="flex items-center gap-2 text-slate-600 hover:text-sky-600 px-3 py-1.5 rounded-lg hover:bg-sky-50 transition-colors text-sm font-medium">
-                        <Users size={18} />
-                        <span className="hidden md:inline">{appMode === 'DELIVERY' ? 'Gérer Clients' : 'Gérer Fournisseurs'}</span>
-                    </button>
+                    {hasRight('manage_articles') && (
+                        <button onClick={() => setShowArticleDb(true)} className="flex items-center gap-2 text-slate-600 hover:text-sky-600 px-3 py-1.5 rounded-lg hover:bg-sky-50 transition-colors text-sm font-medium">
+                            <Database size={18} />
+                            <span className="hidden md:inline">Base Articles</span>
+                        </button>
+                    )}
+                    {hasRight(appMode === 'DELIVERY' ? 'manage_clients' : 'manage_suppliers') && (
+                        <button onClick={() => setShowThirdPartyModal(true)} className="flex items-center gap-2 text-slate-600 hover:text-sky-600 px-3 py-1.5 rounded-lg hover:bg-sky-50 transition-colors text-sm font-medium">
+                            <Users size={18} />
+                            <span className="hidden md:inline">{appMode === 'DELIVERY' ? 'Gérer Clients' : 'Gérer Fournisseurs'}</span>
+                        </button>
+                    )}
                     
                     <button 
                          onClick={() => setAppMode(null)} 
@@ -811,14 +815,14 @@ export default function App() {
             </header>
 
             <div className="flex-1 p-8 max-w-6xl mx-auto w-full">
-                {appMode === 'RECEPTION' && <MainDashboard sessions={sessions} />}
+                {appMode === 'RECEPTION' && hasRight('view_dashboard') && <MainDashboard sessions={sessions} />}
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
                     <div>
                       <h1 className="text-2xl font-bold text-slate-900">Activité des Sessions</h1>
                       <p className="text-slate-500">Gérez vos sessions de {uiConfig.moduleName.toLowerCase()}.</p>
                   </div>
                   <div className="flex gap-2">
-                    {hasRight('reset') && (
+                    {hasRight('delete_session') && (
                         <button 
                             onClick={() => {
                                 if(window.confirm("Êtes-vous sûr de vouloir tout réinitialiser ?")) {
@@ -831,13 +835,15 @@ export default function App() {
                             <span>Réinitialiser Hebdo</span>
                         </button>
                     )}
-                    <button 
-                        onClick={() => setShowCreateModal(true)}
-                        className={`px-6 py-3 ${uiConfig.bgColor} hover:opacity-90 text-white rounded-xl font-bold shadow-lg ${uiConfig.shadowColor} transition-all flex items-center gap-2`}
-                    >
-                        <PlusCircle size={20} />
-                        <span>{uiConfig.createBtnText}</span>
-                    </button>
+                    {hasRight('create_session') && (
+                        <button 
+                            onClick={() => setShowCreateModal(true)}
+                            className={`px-6 py-3 ${uiConfig.bgColor} hover:opacity-90 text-white rounded-xl font-bold shadow-lg ${uiConfig.shadowColor} transition-all flex items-center gap-2`}
+                        >
+                            <PlusCircle size={20} />
+                            <span>{uiConfig.createBtnText}</span>
+                        </button>
+                    )}
                   </div>
                 </div>
 
@@ -927,12 +933,12 @@ export default function App() {
                                                 </td>
                                                 <td className="px-6 py-4 text-right">
                                                     <div className="flex items-center justify-end gap-2">
-                                                        {hasRight('block') && (
+                                                        {hasRight('block_session') && (
                                                             <button title={session.status === 'BLOCKED' ? 'Débloquer' : 'Bloquer'} onClick={(e) => handleToggleBlockSession(e, session)} className={`p-2 bg-white border border-slate-200 rounded-lg transition-colors shadow-sm ${session.status === 'BLOCKED' ? 'text-rose-500 hover:text-rose-700 hover:border-rose-300' : 'text-slate-400 hover:text-orange-500 hover:border-orange-300'}`}>
                                                                 <Lock size={16} />
                                                             </button>
                                                         )}
-                                                        {hasRight('cancel') && (
+                                                        {hasRight('delete_session') && (
                                                             <button title="Archiver/Annuler" onClick={(e) => handleDeleteSession(e, session.id)} className="p-2 bg-white border border-slate-200 text-slate-400 rounded-lg hover:text-red-600 hover:border-red-200 transition-colors shadow-sm">
                                                                 <X size={16} />
                                                             </button>
@@ -959,7 +965,7 @@ export default function App() {
                     suppliers={suppliersDb}
                     onClose={() => setShowCreateModal(false)} 
                     onCreate={handleCreateSession} 
-                    canImport={hasRight('import')}
+                    canImport={hasRight('import_invoice')}
                 />
             )}
             
@@ -1036,7 +1042,7 @@ export default function App() {
                  </span>
              )}
              
-             {hasRight('export') && (
+             {hasRight('export_data') && (
                  <button onClick={() => {
                      const reportData = reconciliationData.map(r => ({
                          Code: r.item.code,
@@ -1060,7 +1066,7 @@ export default function App() {
                   </button>
               )}
 
-              {hasRight('export') && (
+              {hasRight('generate_report') && (
                   <button onClick={handleGenerateReport} className="hidden md:flex items-center gap-2 text-slate-500 hover:text-indigo-600 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-indigo-50 transition-colors text-sm font-medium">
                       <FileText size={16} />
                       <span>Générer Rapport</span>
@@ -1090,7 +1096,7 @@ export default function App() {
 
         <div className="flex-1 overflow-auto p-4 md:p-8">
           
-          {activeTab === Tab.RECEIPT && (
+          {activeTab === Tab.RECEIPT && hasRight('view_stats') && (
             <StatsCards stats={kpiStats} mode={appMode} />
           )}
 
@@ -1100,12 +1106,12 @@ export default function App() {
               <div className="w-full lg:w-1/3 flex flex-col gap-4">
                 
                 {/* Palette Management Input - ONLY FOR DELIVERY */}
-                {appMode === 'DELIVERY' && (
+                {appMode === 'DELIVERY' && hasRight('edit_quantities') && (
                     <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
                         <div className="flex justify-between items-center mb-1">
                             <label className="text-xs font-bold text-slate-500 uppercase block">{uiConfig.paletteLabel}</label>
                             {/* Only show Print button in Delivery mode */}
-                            {currentPalette && (
+                            {currentPalette && hasRight('export_data') && (
                                 <button 
                                     onClick={() => setShowPackingList(true)}
                                     className="flex items-center gap-1 text-[10px] bg-sky-100 text-sky-700 px-2 py-1 rounded-full font-bold hover:bg-sky-200 transition-colors"
@@ -1186,12 +1192,14 @@ export default function App() {
                 )}
 
                 {/* Main Input: Scanner */}
-                <BarcodeScanner 
-                    items={invoiceItems}
-                    onScan={handleScan} 
-                    onSearch={setSearchQuery}
-                    disabled={isValidated} 
-                />
+                {hasRight('scan_items') && (
+                    <BarcodeScanner 
+                        items={invoiceItems}
+                        onScan={handleScan} 
+                        onSearch={setSearchQuery}
+                        disabled={isValidated} 
+                    />
+                )}
                 
                 <div className="text-[10px] text-slate-400 text-center -mt-2 mb-2">
                     Format attendu: CodeCable;NuméroOrdre;Quantité
@@ -1271,34 +1279,36 @@ export default function App() {
                                 </button>
                             ) : (
                                 <div className="flex gap-2 w-full md:w-auto">
-                                    {hasRight('missing') && kpiStats.anomalyCount > 0 && (
+                                    {hasRight('edit_quantities') && kpiStats.anomalyCount > 0 && (
                                         <button className="flex-1 md:flex-none px-4 py-3 bg-white text-orange-600 border border-orange-200 hover:bg-orange-50 rounded-xl font-bold shadow-sm transition-all flex items-center justify-center gap-2">
                                             <AlertCircle size={20} />
                                             <span>Traiter Manquants</span>
                                         </button>
                                     )}
-                                    {hasRight('deliver') && appMode === 'DELIVERY' && (
+                                    {hasRight('change_status') && appMode === 'DELIVERY' && (
                                         <button className="flex-1 md:flex-none px-4 py-3 bg-white text-sky-600 border border-sky-200 hover:bg-sky-50 rounded-xl font-bold shadow-sm transition-all flex items-center justify-center gap-2">
                                             <Truck size={20} />
                                             <span>Livrer</span>
                                         </button>
                                     )}
-                                    {hasRight('deliver') && appMode === 'RECEPTION' && (
+                                    {hasRight('change_status') && appMode === 'RECEPTION' && (
                                         <button className="flex-1 md:flex-none px-4 py-3 bg-white text-indigo-600 border border-indigo-200 hover:bg-indigo-50 rounded-xl font-bold shadow-sm transition-all flex items-center justify-center gap-2">
                                             <Package size={20} />
                                             <span>Entrée Stock</span>
                                         </button>
                                     )}
-                                    <button 
-                                        onClick={handleValidation}
-                                        className="flex-1 md:flex-none px-6 py-3 bg-indigo-600 text-white rounded-xl font-bold shadow-lg hover:bg-indigo-700 transition-all flex items-center justify-center gap-2"
-                                    >
-                                        <Save size={20} />
-                                        <span>Mettre à jour</span>
-                                    </button>
+                                    {hasRight('change_status') && (
+                                        <button 
+                                            onClick={handleValidation}
+                                            className="flex-1 md:flex-none px-6 py-3 bg-indigo-600 text-white rounded-xl font-bold shadow-lg hover:bg-indigo-700 transition-all flex items-center justify-center gap-2"
+                                        >
+                                            <Save size={20} />
+                                            <span>Mettre à jour</span>
+                                        </button>
+                                    )}
                                 </div>
                             )
-                        ) : (
+                        ) : hasRight('change_status') && (
                             <button 
                                 onClick={handleValidation}
                                 className={`w-full md:w-auto px-6 py-3 ${uiConfig.bgColor} hover:opacity-90 text-white rounded-xl font-bold shadow-lg ${uiConfig.shadowColor} transition-all flex items-center justify-center gap-2`}
@@ -1327,21 +1337,23 @@ export default function App() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        const blob = new Blob([reportContent], { type: 'text/plain;charset=utf-8' });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = `Rapport_${sessionMeta.reference}.txt`;
-                        a.click();
-                        URL.revokeObjectURL(url);
-                      }}
-                      className={`flex items-center gap-2 px-3 py-2 ${uiConfig.bgColor} text-white rounded-lg text-sm font-medium hover:opacity-90 transition-opacity`}
-                    >
-                      <FileText size={16} />
-                      Télécharger (.txt)
-                    </button>
+                    {hasRight('export_data') && (
+                      <button
+                        onClick={() => {
+                          const blob = new Blob([reportContent], { type: 'text/plain;charset=utf-8' });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `Rapport_${sessionMeta.reference}.txt`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        }}
+                        className={`flex items-center gap-2 px-3 py-2 ${uiConfig.bgColor} text-white rounded-lg text-sm font-medium hover:opacity-90 transition-opacity`}
+                      >
+                        <FileText size={16} />
+                        Télécharger (.txt)
+                      </button>
+                    )}
                     <button
                       onClick={() => setActiveTab(Tab.RECEIPT)}
                       className="flex items-center gap-2 px-3 py-2 bg-slate-100 text-slate-600 rounded-lg text-sm font-medium hover:bg-slate-200 transition-colors"

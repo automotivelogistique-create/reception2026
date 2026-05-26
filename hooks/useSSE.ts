@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { debounce } from '../utils/debounce';
 
 interface SSEHandlers {
   onSessionsChanged?: () => void;
@@ -13,15 +14,7 @@ function getAuthToken(): string | null {
   return localStorage.getItem('auth_token');
 }
 
-function debounce<T extends (...args: any[]) => void>(fn: T, ms: number): T {
-  let timer: ReturnType<typeof setTimeout>;
-  return ((...args: any[]) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), ms);
-  }) as T;
-}
-
-export function useSSE(handlers: SSEHandlers, safetyPollMs = 60000) {
+export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs = 60000) {
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
 
@@ -30,7 +23,6 @@ export function useSSE(handlers: SSEHandlers, safetyPollMs = 60000) {
   }, 500));
 
   useEffect(() => {
-    const token = getAuthToken();
     if (!token) return;
 
     const es = new EventSource(`${API_BASE}/api/events?token=${token}`);
@@ -71,5 +63,5 @@ export function useSSE(handlers: SSEHandlers, safetyPollMs = 60000) {
       es.close();
       clearInterval(safetyTimer);
     };
-  }, [safetyPollMs]);
+  }, [token, safetyPollMs]);
 }

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import get_settings
 from database import get_db
-from models import User
+from models import User, RoleRight, RoleEnum
 
 settings = get_settings()
 
@@ -80,3 +80,21 @@ async def get_current_user_optional(
 
     result = await db.execute(select(User).where(User.username == username))
     return result.scalar_one_or_none()
+
+
+def require_right(feature_id: str):
+    async def check_right(
+        current_user: User = Depends(get_current_user),
+        db: AsyncSession = Depends(get_db)
+    ) -> User:
+        if current_user.role == RoleEnum.Administrateur:
+            return current_user
+        result = await db.execute(select(RoleRight).where(RoleRight.feature_id == feature_id))
+        right = result.scalar_one_or_none()
+        if not right or not right.roles.get(current_user.role.value, False):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Accès refusé : droit insuffisant"
+            )
+        return current_user
+    return check_right

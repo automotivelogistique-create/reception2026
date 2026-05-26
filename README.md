@@ -19,11 +19,13 @@ Cette application permet aux opérateurs de **scanner des articles** (via un lec
 - **Formules KPI sur mesure** — constructeur de formules avec variables système
 - **Rapports d'écart** — génération locale de rapports texte ou export Excel
 - **Contrôle d'accès (RBAC)** — 4 rôles : Administrateur, Superviseur, Magasinier, Portail
-- **Droits fins** — 20 fonctionnalités configurables par rôle (créer, modifier, bloquer, exporter, importer, etc.)
+- **Droits fins** — 18 fonctionnalités configurables par rôle avec guards frontend + backend (créer, modifier, bloquer, exporter, importer, gérer utilisateurs, configurer, etc.)
+- **Sécurité API** — tous les endpoints protégés par authentification JWT + vérification dynamique des droits en base de données
 - **Synchronisation temps réel (SSE)** — modifications visibles instantanément entre tous les utilisateurs connectés (sessions, droits, configuration)
 - **File de mutation avec rollback** — optimiste UI + retry + rollback en cas d'échec API, avec gestion spéciale des erreurs d'authentification (pas de retry, message clair)
 - **Notifications toast** — retours utilisateur non-bloquants (succès, erreur, avertissement)
 - **Session automatique** — interception 401 globale : effacement du token et redirection vers l'écran de connexion en cas d'expiration
+- **Sécurité renforcée** — 8 feature_ids invalides corrigés, 15 nouveaux guards frontend, 6 endpoints backend sans auth sécurisés
 - **Export Excel** — rapport d'écart au format `.xlsx`
 - **Gestion de la base articles / clients / fournisseurs** — CRUD complet
 - **Sauvegarde automatisée** — backup quotidien de la base PostgreSQL avec rétention 7 jours
@@ -101,9 +103,12 @@ Cette application permet aux opérateurs de **scanner des articles** (via un lec
 │   ├── PackingList.tsx         # Vue packing list
 │   └── ...                     # Autres composants
 │
+├── utils/                      # Utilitaires partagés
+│   └── debounce.ts             # Fonction debounce générique (partagée SSE + AuthContext)
+│
 ├── hooks/                      # Hooks React personnalisés
 │   ├── useMutationQueue.ts     # File de mutation avec rollback + gestion erreurs d'auth
-│   └── useSSE.ts               # Connexion SSE temps réel avec debounce et sécurité 60s
+│   └── useSSE.ts               # Connexion SSE temps réel avec debounce 500ms et sécurité 15s
 │
 ├── services/                   # Services frontend
 │   ├── api.ts                  # Client API typé (fetch + JWT + retry + intercepteur 401)
@@ -260,6 +265,34 @@ npm run dev
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Durée de validité JWT (min) | `480` (8h) |
 | `VITE_API_URL` | URL de l'API (vide = proxy Nginx) | `""` |
 
+### Accès mobile
+
+L'application est accessible depuis n'importe quel appareil sur le même réseau WiFi :
+```
+http://<ip-pc>:8080
+```
+
+Trouver l'IP locale :
+```powershell
+ipconfig | Select-String "IPv4.*192\.|IPv4.*10\."
+```
+
+### Sauvegarde et restauration
+
+```bash
+# Sauvegarde manuelle de la base
+docker compose run backup
+
+# Sauvegarde complète (images + DB)
+# Les images sont dans docker-images/ (logistique-nginx.tar, logistique-backend.tar)
+# Les dumps DB sont dans backups/
+```
+
+Restauration complète sur une nouvelle machine :
+```powershell
+.\restore.ps1
+```
+
 ### Commandes utiles
 
 ```bash
@@ -288,25 +321,27 @@ Une fois le backend démarré, la documentation Swagger est disponible à :
 
 ### Principaux endpoints
 
-| Méthode | Endpoint | Description |
-|---------|----------|-------------|
-| POST | `/api/auth/login` | Authentification |
-| GET | `/api/sessions/` | Liste des sessions |
-| POST | `/api/sessions/` | Créer une session |
-| GET | `/api/sessions/{id}` | Détail d'une session |
-| PUT | `/api/sessions/{id}` | Mettre à jour une session |
-| DELETE | `/api/sessions/{id}` | Supprimer une session |
-| POST | `/api/sessions/{id}/scans` | Ajouter un scan |
-| GET | `/api/dashboard/stats` | Statistiques tableau de bord |
-| GET | `/api/config/rights` | Droits d'accès |
-| GET | `/api/config/rights` | Droits d'accès (RBAC) |
-| PUT | `/api/config/rights` | Modifier les droits (admin only) |
-| PUT | `/api/config` | Configuration système (préfixes, compteurs, KPI) |
-| GET | `/api/events` | SSE temps réel (sessions, droits, config) |
-| GET | `/api/users/` | Liste des utilisateurs |
-| POST | `/api/users/` | Créer un utilisateur |
-| PUT | `/api/users/{id}` | Modifier un utilisateur |
-| DELETE | `/api/users/{id}` | Supprimer un utilisateur |
+| Méthode | Endpoint | Auth | Description |
+|---------|----------|------|-------------|
+| POST | `/api/auth/login` | — | Authentification |
+| POST | `/api/auth/seed` | Admin | Créer les utilisateurs par défaut |
+| GET | `/api/sessions/` | JWT | Liste des sessions |
+| POST | `/api/sessions/` | `create_session` | Créer une session |
+| GET | `/api/sessions/{id}` | JWT | Détail d'une session |
+| PUT | `/api/sessions/{id}` | `change_status` | Mettre à jour une session |
+| DELETE | `/api/sessions/{id}` | `delete_session` | Supprimer une session |
+| POST | `/api/sessions/{id}/scans` | `scan_items` | Ajouter un scan |
+| GET | `/api/sessions/{id}/stats` | JWT | Statistiques session |
+| GET | `/api/dashboard/stats` | `view_dashboard` | Statistiques tableau de bord |
+| GET | `/api/config` | JWT | Configuration système |
+| PUT | `/api/config` | `system_config` | Modifier configuration système |
+| GET | `/api/config/rights` | JWT | Droits d'accès (RBAC) |
+| PUT | `/api/config/rights` | Admin | Modifier les droits |
+| GET | `/api/events` | JWT (query) | SSE temps réel |
+| GET | `/api/users/` | JWT | Liste des utilisateurs |
+| POST | `/api/users/` | Admin | Créer un utilisateur |
+| PUT | `/api/users/{id}` | Admin | Modifier un utilisateur |
+| DELETE | `/api/users/{id}` | Admin | Supprimer un utilisateur |
 
 ---
 
@@ -329,7 +364,8 @@ Cette application répond au besoin d'un entrepôt logistique de **digitaliser l
 - **Temps réel cross-comptes** via Server-Sent Events : deux utilisateurs voient les modifications en moins d'une seconde (sessions, droits, configuration)
 - **Traçabilité complète** : chaque scan et chaque correction est horodaté et signé par opérateur
 - **Rapports exportables** : génération Excel et texte des écarts
-- **Contrôle d'accès** par rôle / droits fins pour sécuriser les opérations critiques (blocage, validation, export)
+- **Contrôle d'accès** par rôle / droits fins pour sécuriser les opérations critiques (blocage, validation, export) — vérifié à la fois côté frontend (rendu conditionnel `hasRight()`) et backend (`require_right()` FastAPI dependency)
+- **Sécurité renforcée** : correction de 8 feature_ids invalides dans les guards existants, ajout de 15 nouveaux guards frontend, sécurisation de 6 endpoints backend qui étaient accessibles sans authentification
 - **Gestion robuste des sessions** : interception automatique des tokens expirés (401) → nettoyage du localStorage + redirection vers l'écran de connexion
 - **File de mutation fiable** : opérations en file d'attente avec snapshot optimiste, retry (1×), rollback immédiat et toast d'erreur clair ; les erreurs d'authentification ne sont pas retentées
 - **CSS local sans CDN** : Tailwind CSS compilé via PostCSS (v4), plus de dépendance externe, build de production autonome
@@ -350,6 +386,10 @@ Cette application répond au besoin d'un entrepôt logistique de **digitaliser l
 - [x] Intercepteur 401 global — déconnexion automatique sur token expiré
 - [x] Build CSS local — suppression CDN Tailwind, compilation PostCSS v4
 - [x] Graphiques stables — minHeight sur tous les ResponsiveContainer
+- [x] Correction des 8 feature_ids invalides dans les guards existants
+- [x] Ajout de 15 nouveaux guards frontend RBAC (création session, scan, gestion articles/clients, changement statut, export, etc.)
+- [x] Sécurisation des 6 endpoints backend sans authentification (sessions, config, seed)
+- [x] Guards par onglet dans l'écran de configuration (users, system, kpis)
 - [ ] Import de packing list par drag & drop PDF
 - [ ] Mode hors-ligne (PWA + cache local)
 - [ ] Impression d'étiquettes palette

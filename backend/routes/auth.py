@@ -3,9 +3,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
-from models import User
+from models import User, RoleEnum
 from schemas import LoginRequest, LoginResponse
-from auth import verify_password, get_password_hash, create_access_token
+from auth import verify_password, get_password_hash, create_access_token, get_current_user
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -33,7 +33,9 @@ async def login(request: LoginRequest, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/seed")
-async def seed_default_users(db: AsyncSession = Depends(get_db)):
+async def seed_default_users(db: AsyncSession = Depends(get_db), current_user=Depends(get_current_user)):
+    if current_user.role != RoleEnum.Administrateur:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Reserve aux administrateurs")
     result = await db.execute(select(User))
     existing = result.scalars().all()
     if existing:
