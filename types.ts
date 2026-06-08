@@ -28,6 +28,16 @@ export interface ReconciliationStatus {
   details: ScannedItem[];
 }
 
+export type DecisionGD = 'A_RELAMER' | 'ACCEPTE_SUR_QTE' | 'REGULARISER_PROCHAIN' | 'A_REBUTER' | 'ATTENTE_VERIFICATION';
+
+export interface ReliquatLineDecision {
+  decision: DecisionGD | '';
+  note: string;
+  verified: boolean;
+  verifiedBy?: string;
+  verifiedAt?: string;
+}
+
 export type AppMode = 'RECEPTION' | 'DELIVERY';
 
 export interface Client {
@@ -92,6 +102,9 @@ export interface SessionMetadata {
   date: string;
   status: 'DRAFT' | 'VERIFIED' | 'COMPLETED' | 'BLOCKED';
   mode: AppMode;
+  totalExpectedQty?: number;
+  totalScannedQty?: number;
+  anomalyCount?: number;
   // Persistence
   items: InvoiceItem[];
   scannedItems: ScannedItem[];
@@ -122,9 +135,9 @@ export interface FeatureRight {
 export const DEFAULT_RIGHTS: FeatureRight[] = [
   { id: 'create_session', name: 'Créer une session (Réception/Livraison)', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
   { id: 'import_invoice', name: 'Importer des lignes de facture', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
-  { id: 'scan_items', name: 'Scanner des articles', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
-  { id: 'edit_quantities', name: 'Modifier quantités / lignes', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
-  { id: 'change_status', name: 'Changer statut session (Draft→Verified→Completed)', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
+  { id: 'scan_articles', name: 'Scanner des articles', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
+  { id: 'modifier_quantites_lignes', name: 'Modifier quantités / lignes', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
+  { id: 'change_session_status', name: 'Changer statut session (Draft→Verified→Completed)', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
   { id: 'block_session', name: 'Bloquer / Débloquer une session', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
   { id: 'delete_session', name: 'Supprimer une session', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
   { id: 'manage_articles', name: 'Gérer les articles (CRUD)', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
@@ -132,10 +145,15 @@ export const DEFAULT_RIGHTS: FeatureRight[] = [
   { id: 'manage_suppliers', name: 'Gérer les fournisseurs', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
   { id: 'view_dashboard', name: 'Voir Dashboard & KPIs', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
   { id: 'generate_report', name: 'Générer rapport de réception', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
-  { id: 'export_data', name: 'Exporter données (PDF/Excel)', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
+  { id: 'exporter_donnees_pdf_excel', name: 'Exporter données (PDF/Excel)', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
   { id: 'system_config', name: 'Configurer paramètres système', roles: { Administrateur: true, Superviseur: false, Magasinier: false, Portail: false } },
   { id: 'manage_kpis', name: 'Gérer KPIs personnalisés', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
   { id: 'view_stats', name: 'Voir statistiques sessions', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
   { id: 'manage_users', name: 'Gérer les utilisateurs', roles: { Administrateur: true, Superviseur: false, Magasinier: false, Portail: false } },
   { id: 'access_settings', name: 'Accès Paramètres & Droits', roles: { Administrateur: true, Superviseur: false, Magasinier: false, Portail: false } },
+  { id: 'generate_reliquat_report', name: 'Générer rapport reliquats fournisseur', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
+  { id: 'edit_reliquat_notes', name: 'Saisir décision GD et notes', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
+  { id: 'verify_reliquat_magasin', name: 'Valider vérification magasin', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
+  { id: 'export_reliquat_excel', name: 'Exporter rapport litige Excel', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
+  { id: 'finalize_reliquat_report', name: 'Finaliser / verrouiller rapport', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
 ];

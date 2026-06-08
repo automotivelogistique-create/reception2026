@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Scan, Plus, Search, ChevronDown, Check, X, Box } from 'lucide-react';
+import { Scan, Plus, ChevronDown, Check, X, Box } from 'lucide-react';
 import { InvoiceItem } from '../types';
 
 interface BarcodeScannerProps {
@@ -7,9 +7,10 @@ interface BarcodeScannerProps {
   onScan: (code: string, qty?: number, orderNum?: string) => void;
   onSearch: (query: string) => void;
   disabled?: boolean;
+  variant?: 'desktop' | 'mobile';
 }
 
-export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ items = [], onScan, onSearch, disabled }) => {
+export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ items = [], onScan, onSearch, disabled, variant = 'desktop' }) => {
   const [inputVal, setInputVal] = useState('');
   const [showDropdown, setShowDropdown] = useState(false);
   
@@ -164,92 +165,157 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ items = [], onSc
       );
   }
 
-  // --- RENDER: SEARCH / SCAN MODE ---
-  return (
-    <div className="bg-white p-4 rounded-2xl shadow-md border border-slate-200 mb-6 relative z-20">
-      <form onSubmit={handleSearchSubmit} className="flex flex-col gap-3 relative">
-        <label className="text-sm font-semibold text-slate-700">Scan & Pointage</label>
-        <div className="relative w-full">
-          <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-            {inputVal ? <Search size={20} /> : <Scan size={20} />}
-          </div>
-          <input
-            ref={inputRef}
-            type="text"
-            value={inputVal}
-            onChange={(e) => {
-                setInputVal(e.target.value);
-                setShowDropdown(true);
-            }}
-            onFocus={() => setShowDropdown(true)}
-            disabled={disabled}
-            autoComplete="off"
-            className="block w-full pl-10 pr-10 py-3 bg-slate-50 border-2 border-slate-200 rounded-xl text-lg focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 transition-colors disabled:opacity-50"
-            placeholder="Code;Ordre;Qté ou Recherche..."
-            autoFocus
-          />
-          {/* Dropdown Indicator */}
-          <div 
-            className="absolute inset-y-0 right-0 pr-3 flex items-center cursor-pointer text-slate-400 hover:text-slate-600"
-            onClick={() => {
-                if(showDropdown) setShowDropdown(false);
-                else {
-                    inputRef.current?.focus();
-                    setShowDropdown(true);
-                }
-            }}
-          >
-             <ChevronDown size={20} />
-          </div>
-
-          {/* Autocomplete Dropdown */}
-          {showDropdown && !disabled && (
-              <div 
-                ref={dropdownRef}
-                className="absolute top-full left-0 right-0 mt-2 bg-white rounded-xl shadow-xl border border-slate-100 max-h-60 overflow-y-auto custom-scrollbar z-50 animate-in fade-in zoom-in-95 duration-100"
-              >
-                  {filteredItems.length === 0 ? (
-                      <div className="p-4 text-center text-slate-400 text-sm">
-                          {inputVal ? 'Aucun article trouvé' : 'Scannez un code ou tapez pour rechercher...'}
-                      </div>
-                  ) : (
-                      <ul className="py-2">
-                          {filteredItems.map(item => (
-                              <li key={item.code}>
-                                  <button
-                                    type="button"
-                                    onClick={() => selectItem(item)}
-                                    className="w-full text-left px-4 py-3 hover:bg-indigo-50 transition-colors flex justify-between items-center group border-b border-slate-50 last:border-0"
-                                  >
-                                      <div>
-                                          <div className="font-bold text-slate-800 group-hover:text-indigo-700 text-sm">{item.code}</div>
-                                          <div className="text-xs text-slate-500 truncate max-w-[200px]">{item.designation}</div>
-                                      </div>
-                                      <div className="text-right">
-                                         <span className="text-[10px] font-bold px-2 py-1 bg-slate-100 rounded text-slate-600">Stock: {item.expectedQuantity}</span>
-                                      </div>
-                                  </button>
-                              </li>
-                          ))}
-                      </ul>
-                  )}
-              </div>
-          )}
+  // --- RENDER: MOBILE VARIANT ---
+  if (variant === 'mobile') {
+    return (
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+        {/* Barcode illustration */}
+        <div className="flex justify-center mb-3">
+          <svg width="180" height="40" viewBox="0 0 180 40" className="opacity-60">
+            <rect x="0" y="0" width="4" height="36" fill="#374756" />
+            <rect x="6" y="4" width="2" height="32" fill="#374756" />
+            <rect x="10" y="0" width="6" height="36" fill="#374756" />
+            <rect x="18" y="6" width="2" height="28" fill="#374756" />
+            <rect x="22" y="0" width="3" height="36" fill="#374756" />
+            <rect x="27" y="2" width="5" height="34" fill="#374756" />
+            <rect x="34" y="8" width="2" height="24" fill="#374756" />
+            <rect x="38" y="0" width="4" height="36" fill="#374756" />
+            <rect x="44" y="4" width="2" height="30" fill="#374756" />
+            <rect x="48" y="0" width="7" height="36" fill="#374756" />
+            <rect x="57" y="6" width="2" height="28" fill="#374756" />
+            <rect x="61" y="0" width="3" height="36" fill="#374756" />
+            <rect x="66" y="2" width="5" height="34" fill="#374756" />
+            <rect x="73" y="0" width="2" height="36" fill="#374756" />
+            <rect x="77" y="8" width="4" height="24" fill="#374756" />
+            <rect x="83" y="0" width="3" height="36" fill="#374756" />
+            <rect x="88" y="4" width="6" height="30" fill="#374756" />
+            <rect x="96" y="0" width="2" height="36" fill="#374756" />
+            <rect x="100" y="6" width="4" height="28" fill="#374756" />
+            <rect x="106" y="0" width="3" height="36" fill="#374756" />
+            <rect x="111" y="2" width="5" height="34" fill="#374756" />
+            <rect x="118" y="0" width="2" height="36" fill="#374756" />
+            <rect x="122" y="8" width="7" height="24" fill="#374756" />
+            <rect x="131" y="0" width="3" height="36" fill="#374756" />
+            <rect x="136" y="4" width="2" height="30" fill="#374756" />
+            <rect x="140" y="0" width="5" height="36" fill="#374756" />
+            <rect x="147" y="6" width="2" height="28" fill="#374756" />
+            <rect x="151" y="0" width="4" height="36" fill="#374756" />
+            <rect x="157" y="2" width="3" height="34" fill="#374756" />
+            <rect x="162" y="0" width="6" height="36" fill="#374756" />
+            <rect x="170" y="4" width="2" height="30" fill="#374756" />
+            <rect x="174" y="0" width="4" height="36" fill="#374756" />
+          </svg>
         </div>
-
-        <div className="flex gap-2">
-            <button
+        <form onSubmit={handleSearchSubmit} className="flex gap-2">
+          <div className="relative flex-1">
+            <Scan size={18} className="absolute top-2.5 left-3 text-slate-400" />
+            <input
+              ref={inputRef}
+              type="text"
+              value={inputVal}
+              onChange={(e) => setInputVal(e.target.value)}
+              disabled={disabled}
+              autoComplete="off"
+              className="block w-full pl-9 pr-3 py-2 bg-slate-100 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none disabled:opacity-50"
+              placeholder="Code-barres..."
+              autoFocus
+            />
+          </div>
+          <button
             type="submit"
             disabled={disabled || !inputVal}
-            className="flex-1 py-3 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-200 disabled:opacity-50 transition-all shadow-sm"
-            >
-            <div className="flex items-center justify-center gap-2">
-                <Plus size={18} />
-                <span>Valider</span>
-            </div>
-            </button>
+            className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-bold text-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors flex items-center gap-1.5 flex-shrink-0"
+          >
+            <Plus size={16} />
+            Ajouter
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  // --- RENDER: DESKTOP SEARCH / SCAN MODE ---
+  return (
+    <form onSubmit={handleSearchSubmit} className="flex flex-col gap-3 relative">
+      <div className="relative w-full">
+        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+          <Scan size={20} />
         </div>
-      </form>
-    </div>
+        <input
+          ref={inputRef}
+          type="text"
+          value={inputVal}
+          onChange={(e) => {
+              setInputVal(e.target.value);
+              setShowDropdown(true);
+          }}
+          onFocus={() => setShowDropdown(true)}
+          disabled={disabled}
+          readOnly={disabled}
+          autoComplete="off"
+          className="block w-full pl-10 pr-10 py-3 bg-slate-100 border border-slate-200 rounded-xl text-base focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          placeholder="Code;Ordre;Qté ou Recherche..."
+          autoFocus
+        />
+        <div 
+          className="absolute inset-y-0 right-0 pr-3 flex items-center cursor-pointer text-slate-400 hover:text-slate-600"
+          onClick={() => {
+              if(showDropdown) setShowDropdown(false);
+              else {
+                  inputRef.current?.focus();
+                  setShowDropdown(true);
+              }
+          }}
+        >
+           <ChevronDown size={20} />
+        </div>
+
+        {showDropdown && !disabled && (
+            <div 
+              ref={dropdownRef}
+              className="absolute top-full left-0 right-0 mt-2 bg-white shadow-xl rounded-xl border border-slate-200 max-h-72 overflow-y-auto custom-scrollbar z-50 animate-in fade-in zoom-in-95 duration-100"
+            >
+                {filteredItems.length === 0 ? (
+                    <div className="p-4 text-center text-slate-400 text-sm">
+                        {inputVal ? 'Aucun article trouvé' : 'Scannez un code ou tapez pour rechercher...'}
+                    </div>
+                ) : (
+                    <ul className="py-1">
+                        {filteredItems.map(item => (
+                            <li key={item.code}>
+                                <button
+                                  type="button"
+                                  onClick={() => selectItem(item)}
+                                  className="w-full text-left px-4 py-2.5 hover:bg-indigo-50 transition-colors flex justify-between items-center group border-b border-slate-50 last:border-0"
+                                >
+                                    <div className="min-w-0 flex-1 mr-3">
+                                        <div className="font-bold font-mono text-slate-800 group-hover:text-indigo-700 text-sm truncate">{item.code}</div>
+                                        <div className="text-xs text-slate-500 truncate max-w-xs">{item.designation}</div>
+                                    </div>
+                                    <div className="flex-shrink-0">
+                                       <span className="text-[10px] font-bold px-2 py-1 bg-slate-100 rounded text-slate-600 whitespace-nowrap">Stock: {item.expectedQuantity}</span>
+                                    </div>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
+        )}
+      </div>
+
+      <div className="flex gap-2">
+          <button
+          type="submit"
+          disabled={disabled || !inputVal}
+          className="flex-1 py-3 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-200 disabled:opacity-50 transition-all shadow-sm"
+          >
+          <div className="flex items-center justify-center gap-2">
+              <Plus size={18} />
+              <span>Valider</span>
+            </div>
+          </button>
+      </div>
+    </form>
   );
 };

@@ -36,6 +36,11 @@ Thumbs.db
 # Python backend (not needed for frontend build)
 backend/
 
+# Heavy build artifacts
+docker-images/
+global-ops/
+backups/
+
 # Scripts
 deploy.sh
 backup.sh

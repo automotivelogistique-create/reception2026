@@ -12,7 +12,7 @@ interface AuthContextType {
   setUserRole: (role: Role) => void;
   hasRight: (featureId: string) => boolean;
   rights: FeatureRight[];
-  setRights: (rights: FeatureRight[]) => void;
+  setRights: (rights: FeatureRight[] | ((prev: FeatureRight[]) => FeatureRight[])) => void;
   users: UserConfig[];
   setUsers: (users: UserConfig[]) => void;
   systemConfig: SystemConfig;
@@ -88,8 +88,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const syncRightsRef = useRef(
-    debounce(async (newRights: FeatureRight[]) => {
-      const snapshot = [...rightsRef.current];
+    debounce(async (updater: FeatureRight[] | ((prev: FeatureRight[]) => FeatureRight[])) => {
+      const snapshot = rightsRef.current.map(r => ({...r, roles: {...r.roles}}));
+      const newRights = typeof updater === 'function' ? updater(rightsRef.current) : updater;
       setRights(newRights);
       try {
         await api.config.saveRights(

@@ -1,40 +1,78 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { Package, TrendingUp, Clock, AlertCircle, Filter, Activity, LayoutDashboard } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { SessionMetadata } from '../types';
 import { useAuth } from '../AuthContext';
 import { WidgetRenderer } from './WidgetRenderer';
+import { api } from '../services/api';
 
 interface MainDashboardProps {
     sessions: SessionMetadata[];
 }
 
 export const MainDashboard: React.FC<MainDashboardProps> = ({ sessions }) => {
-    const { systemConfig } = useAuth();
+    const { systemConfig, hasRight } = useAuth();
     const [periodFilter, setPeriodFilter] = useState<string>('ALL');
     const [startDate, setStartDate] = useState<string>('');
     const [endDate, setEndDate] = useState<string>('');
     const [supplierFilter, setSupplierFilter] = useState<string>('ALL');
+    const [dashboardData, setDashboardData] = useState<any>(null);
 
-    const suppliers = useMemo(() => {
-        const uniqueSuppliers = new Set(sessions.map(s => s.thirdParty).filter(Boolean));
-        return Array.from(uniqueSuppliers).sort();
-    }, [sessions]);
+    if (!hasRight('view_dashboard')) {
+      return null;
+    }
+
+    // Fetch real dashboard data from API
+    const fetchDashboard = async () => {
+      try {
+        const stats = await api.dashboard.stats();
+        setDashboardData(stats);
+      } catch (err) {
+        console.error('Failed to fetch dashboard stats:', err);
+      }
+    };
+
+    useEffect(() => {
+      fetchDashboard();
+    }, []);
+
+    // Poll dashboard every 15s
+    useEffect(() => {
+      const interval = setInterval(fetchDashboard, 15000);
+      return () => clearInterval(interval);
+    }, []);
+
+    const sessionsList = useMemo(() => {
+      if (dashboardData?.sessions_summary) {
+        return dashboardData.sessions_summary.map((s: any) => ({ ...s, items: [], scannedItems: [] }));
+      }
+      return sessions.map(s => ({
+        id: s.id,
+        reference: s.reference,
+        third_party: s.thirdParty,
+        status: s.status,
+        type: s.mode,
+        created_at: s.date,
+        total_expected_qty: s.totalExpectedQty || 0,
+        total_scanned_qty: s.totalScannedQty || 0,
+        anomaly_count: s.anomalyCount || 0,
+      }));
+    }, [dashboardData, sessions]);
 
     const filteredSessions = useMemo(() => {
-        let filtered = sessions;
+        let filtered = sessionsList;
 
         // Apply supplier filter
         if (supplierFilter !== 'ALL') {
-            filtered = filtered.filter(s => s.thirdParty === supplierFilter);
+            filtered = filtered.filter((s: any) => s.third_party === supplierFilter);
         }
 
         // Apply period filter
         if (periodFilter !== 'ALL') {
             const now = new Date();
-            filtered = filtered.filter(s => {
-                if (!s.date) return false;
-                const sessionDate = new Date(s.date);
+            filtered = filtered.filter((s: any) => {
+                if (!s.created_at) return false;
+                const sessionDate = new Date(s.created_at);
                 if (periodFilter === 'TODAY') {
                     return sessionDate.toDateString() === now.toDateString();
                 } else if (periodFilter === 'THIS_WEEK') {
@@ -52,63 +90,64 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ sessions }) => {
         }
 
         return filtered;
-    }, [sessions, periodFilter, supplierFilter, startDate, endDate]);
+    }, [sessionsList, periodFilter, supplierFilter, startDate, endDate]);
+
+    const suppliers = useMemo(() => {
+        const uniqueSuppliers = new Set(sessionsList.map((s: any) => s.third_party).filter(Boolean));
+        return Array.from(uniqueSuppliers).sort();
+    }, [sessionsList]);
 
     const metrics = useMemo(() => {
-        const totalReceived = filteredSessions.filter(s => s.status === 'COMPLETED').length;
-        
-        const fullOTIFSessions = filteredSessions.filter(s => s.status === 'COMPLETED' && s.scannedCount >= s.expectedItems).length;
+        const totalReceived = filteredSessions.filter((s: any) => s.status === 'COMPLETED').length;
+
+        const fullOTIFSessions = filteredSessions.filter((s: any) => s.status === 'COMPLETED' && s.total_scanned_qty >= s.total_expected_qty).length;
         const otifPercent = totalReceived > 0 ? ((fullOTIFSessions / totalReceived) * 100).toFixed(1) : '0.0';
-        
-        const pending = filteredSessions.filter(s => s.status === 'IN_PROGRESS' || s.status === 'DRAFT').length;
-        
-        // Backlog/Reliquat items across all IN_PROGRESS or COMPLETED sessions
+
+        const pending = filteredSessions.filter((s: any) => s.status === 'IN_PROGRESS' || s.status === 'DRAFT').length;
+
         let backlogValue = 0;
-        filteredSessions.forEach(s => {
-            if (s.expectedItems > s.scannedCount) {
-                backlogValue += (s.expectedItems - s.scannedCount);
+        filteredSessions.forEach((s: any) => {
+            if (s.total_expected_qty > s.total_scanned_qty) {
+                backlogValue += (s.total_expected_qty - s.total_scanned_qty);
             }
         });
 
-        // Pie Chart Data
-        const completed = filteredSessions.filter(s => s.status === 'COMPLETED').length;
-        const inProgress = filteredSessions.filter(s => s.status === 'IN_PROGRESS').length;
-        const draft = filteredSessions.filter(s => s.status === 'DRAFT').length;
-        const blocked = filteredSessions.filter(s => s.status === 'BLOCKED').length;
+        const completed = filteredSessions.filter((s: any) => s.status === 'COMPLETED').length;
+        const inProgress = filteredSessions.filter((s: any) => s.status === 'IN_PROGRESS').length;
+        const draft = filteredSessions.filter((s: any) => s.status === 'DRAFT').length;
+        const blocked = filteredSessions.filter((s: any) => s.status === 'BLOCKED').length;
 
         const pieData = [
             { name: 'Clôturée', value: completed, color: '#10b981' },
             { name: 'En Cours', value: inProgress, color: '#3b82f6' },
             { name: 'En Attente', value: draft, color: '#f59e0b' },
             { name: 'Bloqué/Reliquat', value: blocked, color: '#f97316' },
-        ].filter(d => d.value > 0);
+        ].filter((d: any) => d.value > 0);
 
-        // Fallback for pie chart if empty
         if (pieData.length === 0) {
             pieData.push({ name: 'Aucune donnée', value: 1, color: '#e2e8f0' });
         }
 
-        // Bar Chart Data (Supplier OTIF)
-        const supplierStats = filteredSessions.reduce((acc, session) => {
-            if (!acc[session.thirdParty]) {
-                acc[session.thirdParty] = { total: 0, full: 0 };
+        const supplierStats = filteredSessions.reduce((acc: any, session: any) => {
+            if (!acc[session.third_party]) {
+                acc[session.third_party] = { total: 0, full: 0 };
             }
             if (session.status === 'COMPLETED' || session.status === 'IN_PROGRESS') {
-                acc[session.thirdParty].total += 1;
-                if (session.status === 'COMPLETED' && session.scannedCount >= session.expectedItems) {
-                    acc[session.thirdParty].full += 1;
+                acc[session.third_party].total += 1;
+                if (session.status === 'COMPLETED' && session.total_scanned_qty >= session.total_expected_qty) {
+                    acc[session.third_party].full += 1;
                 }
             }
             return acc;
-        }, {} as Record<string, {total: number, full: number}>);
+        }, {});
 
-        const barData = Object.keys(supplierStats).map(name => {
+        const barData = Object.keys(supplierStats).map((name: string) => {
             const stat = supplierStats[name];
             return {
                 name,
                 value: stat.total > 0 ? Math.round((stat.full / stat.total) * 100) : 0
             };
-        }).filter(d => d.value > 0).slice(0, 5); // top 5
+        }).filter((d: any) => d.value > 0).slice(0, 5);
 
         let Quantite_Packing_List = 0;
         let Quantite_Recue = 0;
@@ -121,28 +160,25 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ sessions }) => {
         let Articles_Conformes = 0;
         let totalAnomalies = 0;
 
-        filteredSessions.forEach(s => {
-            s.items.forEach(item => {
-                Total_Lignes += 1;
-                Quantite_Packing_List += item.expectedQty;
-                Quantite_Recue += item.scannedQty;
-                
-                if (item.scannedQty > 0) Lignes_Traitees += 1;
-                if (item.scannedQty < item.expectedQty) {
-                    Quantite_Manquante += (item.expectedQty - item.scannedQty);
-                    Lignes_Ecart += 1;
-                    totalAnomalies += 1;
-                } else if (item.scannedQty > item.expectedQty) {
-                    Quantite_En_Plus += (item.scannedQty - item.expectedQty);
-                    Lignes_Ecart += 1;
-                    totalAnomalies += 1;
-                } else {
-                    Lignes_Conformes += 1;
-                    Articles_Conformes += item.scannedQty;
-                }
-            });
+        filteredSessions.forEach((s: any) => {
+            Total_Lignes += 1;
+            Quantite_Packing_List += s.total_expected_qty || 0;
+            Quantite_Recue += s.total_scanned_qty || 0;
+            if ((s.total_scanned_qty || 0) > 0) Lignes_Traitees += 1;
+            if ((s.total_scanned_qty || 0) < (s.total_expected_qty || 0)) {
+                Quantite_Manquante += (s.total_expected_qty - s.total_scanned_qty);
+                Lignes_Ecart += 1;
+                totalAnomalies += s.anomaly_count || 0;
+            } else if ((s.total_scanned_qty || 0) > (s.total_expected_qty || 0)) {
+                Quantite_En_Plus += (s.total_scanned_qty - s.total_expected_qty);
+                Lignes_Ecart += 1;
+                totalAnomalies += s.anomaly_count || 0;
+            } else {
+                Lignes_Conformes += 1;
+                Articles_Conformes += s.total_scanned_qty || 0;
+            }
         });
-        
+
         const variables = {
             Receptions_Completes: fullOTIFSessions,
             Total_Receptions: totalReceived,
@@ -159,7 +195,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ sessions }) => {
             Lignes_Ecart,
             Lignes_Traitees
         };
-        
+
         const customKpisComputed = (systemConfig.customKpis || [])
             .filter(kpi => kpi.isVisible)
             .map(kpi => {
@@ -168,7 +204,6 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ sessions }) => {
                    testFormula = testFormula.replace(new RegExp(`\\b${key}\\b`, 'g'), String(value));
                 }
                 try {
-                    // eslint-disable-next-line no-new-func
                     const fn = new Function(`return ${testFormula}`);
                     const result = fn();
                     return { ...kpi, result };
@@ -325,11 +360,11 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ sessions }) => {
                 {(!systemConfig.widgets || systemConfig.widgets.length === 0) ? (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         {/* Bar Chart (Fallback) */}
-                        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col h-[350px]">
+                        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col" style={{ minHeight: '350px' }}>
                             <h3 className="text-sm font-bold text-slate-800 mb-6">OTIF % par Fournisseur</h3>
-                            <div className="flex-1 w-full relative">
+                            <div className="flex-1 w-full relative" style={{ minHeight: '250px' }}>
                                 {metrics.barData.length > 0 ? (
-                                    <ResponsiveContainer width="100%" height="100%">
+                                    <ResponsiveContainer width="100%" height="100%" minHeight={250}>
                                         <BarChart data={metrics.barData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                                             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                                             <XAxis dataKey="name" tick={{fill: '#64748b', fontSize: 10}} axisLine={false} tickLine={false} />
@@ -339,7 +374,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ sessions }) => {
                                         </BarChart>
                                     </ResponsiveContainer>
                                 ) : (
-                                    <div className="w-full h-full flex flex-col items-center justify-center text-slate-400">
+                                    <div className="w-full h-full flex flex-col items-center justify-center text-slate-400" style={{ minHeight: '250px' }}>
                                         <TrendingUp size={48} className="mb-2 opacity-20" />
                                         <span className="text-sm">Pas assez de données valides</span>
                                     </div>
@@ -348,10 +383,10 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ sessions }) => {
                         </div>
 
                         {/* Donut Chart (Fallback) */}
-                        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col h-[350px]">
+                        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col" style={{ minHeight: '350px' }}>
                             <h3 className="text-sm font-bold text-slate-800 mb-6">Répartition des Sessions</h3>
-                            <div className="flex-1 w-full relative flex items-center justify-center">
-                                <ResponsiveContainer width="100%" height="100%">
+                            <div className="flex-1 w-full relative flex items-center justify-center" style={{ minHeight: '250px' }}>
+                                <ResponsiveContainer width="100%" height="100%" minHeight={250}>
                                     <PieChart>
                                         <Pie
                                             data={metrics.pieData}

@@ -62,6 +62,8 @@ export const api = {
     delete: (id: string) => request<void>(`/api/sessions/${id}`, { method: 'DELETE' }),
     addScan: (sessionId: string, data: { code: string; quantity: number; order_number?: string; designation?: string; location?: string; palette_id?: string; source?: string; operator?: string }) =>
       request<ScannedItemApi>(`/api/sessions/${sessionId}/scans`, { method: 'POST', body: JSON.stringify(data) }),
+    updateItemExpected: (sessionId: string, data: { code: string; order_number?: string; expected_qty: number }) =>
+      request<InvoiceItemApi>(`/api/sessions/${sessionId}/items`, { method: 'PUT', body: JSON.stringify(data) }),
     stats: (id: string) => request<SessionStatsApi>(`/api/sessions/${id}/stats`),
   },
 

@@ -159,3 +159,13 @@ class CustomKpi(Base):
     formula = Column(Text, nullable=False)
     widget_config = Column(JSONB)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class RoleRight(Base):
+    __tablename__ = "role_rights"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    feature_id = Column(String(100), unique=True, nullable=False, index=True)
+    feature_name = Column(String(200), nullable=False)
+    roles = Column(JSONB, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

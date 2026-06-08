@@ -1,7 +1,5 @@
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
-import { LayoutDashboard, ListChecks, FileText, CheckCheck, LogOut, PlusCircle, Home, Truck, Box, Package, PackageCheck, Database, Users, Printer, Filter, ChevronDown, X, ArrowLeftRight, Clock, ChevronRight, Search, MoreHorizontal, Calendar, PlayCircle, Lock, AlertCircle, Save, Settings, Trash2 } from 'lucide-react';
-import { BarcodeScanner } from './components/BarcodeScanner';
-import { ReconciliationTable } from './components/ReconciliationTable';
+import { LayoutDashboard, ListChecks, FileText, CheckCheck, LogOut, PlusCircle, Home, Truck, Box, Package, PackageCheck, Database, Users, Printer, Filter, ChevronDown, X, ArrowLeftRight, Clock, ChevronRight, Search, MoreHorizontal, Calendar, PlayCircle, Lock, AlertCircle, AlertTriangle, Save, Settings, Trash2 } from 'lucide-react';
 import { StatsCards } from './components/StatsCards';
 import { EditQuantityModal } from './components/EditQuantityModal';
 import { LoginScreen } from './components/LoginScreen';
@@ -11,7 +9,10 @@ import { ThirdPartyModal } from './components/ThirdPartyModal';
 import { ModeSelectionScreen } from './components/ModeSelectionScreen';
 import { PackingList } from './components/PackingList';
 import { ConfigurationScreen } from './components/ConfigurationScreen';
-import { InvoiceItem, ScannedItem, ReconciliationStatus, Tab, SessionMetadata, AppMode, Article, Client, Supplier, Role } from './types';
+import { ReliquatReportPanel } from './components/ReliquatReportPanel';
+import { ReceptionWorkspace } from './components/ReceptionWorkspace';
+import { useMediaQuery } from './hooks/useMediaQuery';
+import { InvoiceItem, ScannedItem, ReconciliationStatus, Tab, SessionMetadata, AppMode, Article, Client, Supplier, Role, ReliquatLineDecision } from './types';
 import { generateDiscrepancyReport } from './services/reportGenerator';
 import { api, setAuthToken, clearAuthToken, getAuthToken, SessionApi, SessionDetailApi, InvoiceItemApi, ScannedItemApi, CreateSessionPayload } from './services/api';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
@@ -40,7 +41,7 @@ export default function App() {
   const [showConfiguration, setShowConfiguration] = useState(false);
   const [apiLoading, setApiLoading] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
-  const canEdit = hasRight('edit_quantities');
+  const canEdit = hasRight('modifier_quantites_lignes');
   const [activeTab, setActiveTab] = useState<Tab>(Tab.RECEIPT);
   const [currentPalette, setCurrentPalette] = useState<string>('PAL-001'); 
   const [isCreatingPalette, setIsCreatingPalette] = useState(false);
@@ -54,6 +55,10 @@ export default function App() {
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
   const [reportContent, setReportContent] = useState<string>('');
   const [isValidated, setIsValidated] = useState(false);
+  const [reliquatDecisions, setReliquatDecisions] = useState<Record<string, ReliquatLineDecision>>({});
+  const [reliquatReportStatus, setReliquatReportStatus] = useState<'DRAFT' | 'FINALIZED'>('DRAFT');
+
+  const isDesktop = useMediaQuery('(min-width: 1024px)');
 
   // -- DERIVED PALETTE LIST --
   const activePalettes = useMemo(() => {
@@ -321,33 +326,6 @@ export default function App() {
   }, [user]);
 
   // -- REFETCH HELPERS FOR SSE --
-  const refetchSessions = useCallback(async () => {
-    if (!user) return;
-    try {
-      const sessionList = await api.sessions.list();
-      setSessions(prev => {
-        const newMap = new Map(sessionList.map(s => [s.id, {
-          id: s.id,
-          reference: s.reference,
-          externalDocumentRef: s.external_document_ref || undefined,
-          thirdParty: s.third_party_name,
-          clientDetails: undefined,
-          date: new Date(s.created_at).toISOString().split('T')[0],
-          status: s.status as 'DRAFT' | 'VERIFIED' | 'COMPLETED' | 'BLOCKED',
-          mode: (s.type === 'DELIVERY' ? 'DELIVERY' : 'RECEPTION') as AppMode,
-          totalExpectedQty: s.total_expected_qty || 0,
-          totalScannedQty: s.total_scanned_qty || 0,
-          anomalyCount: s.anomaly_count || 0,
-          items: [],
-          scannedItems: [],
-        }]));
-        return Array.from(newMap.values());
-      });
-    } catch (err) {
-      // Silent fail on refetch
-    }
-  }, [user, sessionMeta]);
-
   const refetchSessionDetail = useCallback(async (sessionId: string) => {
     if (sessionMeta?.id !== sessionId) return;
     try {
@@ -378,6 +356,36 @@ export default function App() {
       // Silent fail
     }
   }, [sessionMeta, user]);
+
+  const refetchSessions = useCallback(async (changedSessionId?: string) => {
+    if (!user) return;
+    try {
+      const sessionList = await api.sessions.list();
+      setSessions(prev => {
+        const newMap = new Map(sessionList.map(s => [s.id, {
+          id: s.id,
+          reference: s.reference,
+          externalDocumentRef: s.external_document_ref || undefined,
+          thirdParty: s.third_party_name,
+          clientDetails: undefined,
+          date: new Date(s.created_at).toISOString().split('T')[0],
+          status: s.status as 'DRAFT' | 'VERIFIED' | 'COMPLETED' | 'BLOCKED',
+          mode: (s.type === 'DELIVERY' ? 'DELIVERY' : 'RECEPTION') as AppMode,
+          totalExpectedQty: s.total_expected_qty || 0,
+          totalScannedQty: s.total_scanned_qty || 0,
+          anomalyCount: s.anomaly_count || 0,
+          items: [],
+          scannedItems: [],
+        }]));
+        return Array.from(newMap.values());
+      });
+    } catch (err) {
+      // Silent fail on refetch
+    }
+    if (changedSessionId && changedSessionId === sessionMeta?.id) {
+      await refetchSessionDetail(changedSessionId);
+    }
+  }, [user, sessionMeta, refetchSessionDetail]);
 
   // -- SSE REAL-TIME EVENTS --
   useSSE({
@@ -594,7 +602,7 @@ export default function App() {
 
     if (sessionMeta) {
       enqueue({
-        id: `scan-${sessionMeta.id}-${code}`,
+        id: `scan-${sessionMeta.id}-${code}-${orderNum || 'null'}`,
         execute: () => api.sessions.addScan(sessionMeta.id, {
           code,
           quantity: qty,
@@ -610,6 +618,72 @@ export default function App() {
       });
     }
   }, [currentPalette, invoiceItems, user, isValidated, sessionMeta, scannedItems, enqueue, toast]);
+
+  const handleSaveExpected = (code: string, orderNumber: string | undefined, newExpected: number) => {
+    const orderNum = orderNumber ?? '';
+    setInvoiceItems(prev =>
+      prev.map(inv =>
+        inv.code === code && inv.orderNumber === orderNumber
+          ? { ...inv, expectedQuantity: newExpected }
+          : inv
+      )
+    );
+    const snapshot = [...invoiceItems];
+    if (sessionMeta) {
+      enqueue({
+        id: `expected-${sessionMeta.id}-${code}-${orderNum}`,
+        execute: () => api.sessions.updateItemExpected(sessionMeta.id, {
+          code,
+          order_number: orderNum,
+          expected_qty: newExpected,
+        }),
+        snapshot,
+        rollback: (s: typeof invoiceItems) => setInvoiceItems(s),
+      });
+    }
+  };
+
+  const handleSaveScanned = (newScanned: number) => {
+    if (!editingItem) return;
+    handleUpdateQuantity(newScanned);
+  };
+
+  const handleSaveScannedDirect = (code: string, orderNumber: string | undefined, newScanned: number, currentScanned: number) => {
+    const diff = newScanned - currentScanned;
+    if (diff === 0) return;
+    const refItem = invoiceItems.find(i => i.code === code);
+    const correctionItem: ScannedItem = {
+      id: Date.now().toString(),
+      code,
+      designation: refItem?.designation,
+      quantity: diff,
+      location: refItem?.location || '',
+      paletteId: 'CORRECTION',
+      orderNumber,
+      timestamp: new Date(),
+      source: 'CORRECTION',
+      operator: user || 'Admin',
+    };
+    const snapshot = [...scannedItems];
+    setScannedItems(prev => [correctionItem, ...prev]);
+    if (sessionMeta) {
+      enqueue({
+        id: `correction-mobile-${sessionMeta.id}-${code}-${orderNumber || 'null'}`,
+        execute: () => api.sessions.addScan(sessionMeta.id, {
+          code,
+          quantity: diff,
+          order_number: orderNumber,
+          designation: refItem?.designation,
+          location: refItem?.location,
+          palette_id: 'CORRECTION',
+          source: 'CORRECTION',
+          operator: user || 'Admin',
+        }),
+        snapshot,
+        rollback: (s: ScannedItem[]) => setScannedItems(s),
+      });
+    }
+  };
 
   const handleUpdateQuantity = async (newTotalQty: number) => {
     if (!editingItem) return;
@@ -638,7 +712,7 @@ export default function App() {
 
     if (sessionMeta) {
       enqueue({
-        id: `correction-${sessionMeta.id}-${item.code}`,
+        id: `correction-${sessionMeta.id}-${item.code}-${item.orderNumber || 'null'}`,
         execute: () => api.sessions.addScan(sessionMeta.id, {
           code: item.code,
           quantity: diff,
@@ -698,6 +772,25 @@ export default function App() {
     setReportContent(report);
     setIsGeneratingReport(false);
   };
+
+  const handleExport = useCallback(() => {
+    const reportData = reconciliationData.map(r => ({
+      Code: r.item.code,
+      Designation: r.item.designation,
+      Attendu: r.item.expectedQuantity,
+      Realise: r.scannedQuantity,
+      Ecart: r.diff,
+      Statut: r.status
+    }));
+    const worksheet = XLSX.utils.json_to_sheet(reportData);
+    if(worksheet) {
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Rapport');
+      XLSX.writeFile(workbook, `Rapport_${sessionMeta.reference}.xlsx`);
+    } else {
+      toast("Erreur lors de l'export.", 'error');
+    }
+  }, [reconciliationData, sessionMeta, toast]);
 
   const handleLogout = () => {
     clearQueue();
@@ -993,7 +1086,7 @@ export default function App() {
     <div className="min-h-screen flex bg-slate-50 pb-20 md:pb-0">
       {/* Main Content */}
       <main className="flex-1 flex flex-col h-screen overflow-hidden relative bg-slate-50">
-        <header className="bg-white border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between px-4 py-3 md:px-8 md:h-20 shadow-sm z-30">
+        <header className={`bg-white border-b border-slate-200 flex-col md:flex-row md:items-center justify-between px-4 py-3 md:px-8 md:h-20 shadow-sm z-30 ${activeTab === Tab.RECEIPT ? 'hidden lg:flex' : 'flex'}`}>
           <div>
               <div className="flex items-center gap-2">
                 <div className={`hidden md:flex ${uiConfig.bgColor} p-1.5 rounded-md`}>
@@ -1022,16 +1115,6 @@ export default function App() {
           </div>
           
           <div className="flex items-center gap-2 mt-3 md:mt-0">
-             {/* Palette Status Display in Header (Only for Delivery) */}
-             {appMode === 'DELIVERY' && (
-                 <div className="text-right mr-3 hidden md:block border-r border-slate-200 pr-4">
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Palette Active</p>
-                    <p className={`text-sm font-bold ${currentPalette ? uiConfig.themeColor : 'text-slate-300'}`}>
-                        {currentPalette || 'Aucune'}
-                    </p>
-                 </div>
-             )}
-
              {isValidated ? (
                  <span className="px-3 py-1.5 bg-emerald-100 text-emerald-700 font-bold rounded-lg border border-emerald-200 flex items-center gap-2 text-xs md:text-sm">
                      <CheckCheck size={16} /> Clôturé
@@ -1041,45 +1124,6 @@ export default function App() {
                      <Clock size={16} /> En Cours
                  </span>
              )}
-             
-             {hasRight('export_data') && (
-                 <button onClick={() => {
-                     const reportData = reconciliationData.map(r => ({
-                         Code: r.item.code,
-                         Designation: r.item.designation,
-                         Attendu: r.item.expectedQuantity,
-                         Realise: r.scannedQuantity,
-                         Ecart: r.diff,
-                         Statut: r.status
-                     }));
-                     const worksheet = XLSX.utils.json_to_sheet(reportData);
-                     if(worksheet) {
-                         const workbook = XLSX.utils.book_new();
-                         XLSX.utils.book_append_sheet(workbook, worksheet, 'Rapport');
-                         XLSX.writeFile(workbook, `Rapport_${sessionMeta.reference}.xlsx`);
-                     } else {
-                         toast("Erreur lors de l'export.", 'error');
-                     }
-                  }} className="hidden md:flex items-center gap-2 text-slate-500 hover:text-indigo-600 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-indigo-50 transition-colors text-sm font-medium">
-                      <FileText size={16} />
-                      <span>Exporter (Excel)</span>
-                  </button>
-              )}
-
-              {hasRight('generate_report') && (
-                  <button onClick={handleGenerateReport} className="hidden md:flex items-center gap-2 text-slate-500 hover:text-indigo-600 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-indigo-50 transition-colors text-sm font-medium">
-                      <FileText size={16} />
-                      <span>Générer Rapport</span>
-                  </button>
-              )}
-
-              <button onClick={handleExitSession} className="hidden md:flex items-center gap-2 text-slate-500 hover:text-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors text-sm font-medium">
-                 <Home size={16} />
-                 <span>Liste Sessions</span>
-             </button>
-             <button onClick={handleExitSession} className="md:hidden text-slate-400 p-1">
-                 <Home size={20} />
-             </button>
              
              <div className="w-px h-8 bg-slate-200 mx-1 hidden md:block"></div>
              
@@ -1096,329 +1140,56 @@ export default function App() {
 
         <div className="flex-1 overflow-auto p-4 md:p-8">
           
-          {activeTab === Tab.RECEIPT && hasRight('view_stats') && (
+          {activeTab === Tab.RECEIPT && hasRight('view_stats') && isDesktop && (
             <StatsCards stats={kpiStats} mode={appMode} />
           )}
 
           {activeTab === Tab.RECEIPT && (
-            <div className="flex flex-col lg:flex-row gap-6 h-auto min-h-0 lg:h-[calc(100%-140px)]">
-              {/* Left Column: Input */}
-              <div className="w-full lg:w-1/3 flex flex-col gap-4">
-                
-                {/* Palette Management Input - ONLY FOR DELIVERY */}
-                {appMode === 'DELIVERY' && hasRight('edit_quantities') && (
-                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                        <div className="flex justify-between items-center mb-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase block">{uiConfig.paletteLabel}</label>
-                            {/* Only show Print button in Delivery mode */}
-                            {currentPalette && hasRight('export_data') && (
-                                <button 
-                                    onClick={() => setShowPackingList(true)}
-                                    className="flex items-center gap-1 text-[10px] bg-sky-100 text-sky-700 px-2 py-1 rounded-full font-bold hover:bg-sky-200 transition-colors"
-                                >
-                                    <Printer size={12} />
-                                    Liste de Colisage
-                                </button>
-                            )}
-                        </div>
-                        
-                        {/* PALETTE SELECTOR / CREATOR */}
-                        {isCreatingPalette || activePalettes.length === 0 ? (
-                            <form onSubmit={handlePaletteSubmit} className="flex gap-2 animate-in fade-in slide-in-from-left-2">
-                                <div className="relative flex-1">
-                                    <Box size={18} className="absolute top-3 left-3 text-slate-400" />
-                                    <input 
-                                        autoFocus
-                                        type="text" 
-                                        value={currentPalette}
-                                        onChange={(e) => setCurrentPalette(e.target.value.toUpperCase())}
-                                        className="block w-full pl-10 pr-3 py-2 bg-white border border-indigo-500 rounded-lg focus:ring-2 focus:ring-indigo-500 font-bold text-slate-800"
-                                        placeholder="Nom de la nouvelle palette..."
-                                        disabled={isValidated}
-                                    />
-                                </div>
-                                <button 
-                                    type="submit"
-                                    className="px-3 py-2 bg-indigo-600 text-white rounded-lg font-bold hover:bg-indigo-700"
-                                >
-                                    OK
-                                </button>
-                                {activePalettes.length > 0 && (
-                                    <button 
-                                        type="button" 
-                                        onClick={() => {
-                                            setIsCreatingPalette(false);
-                                            if(!currentPalette && activePalettes.length > 0) setCurrentPalette(activePalettes[0]);
-                                        }}
-                                        className="p-2 text-slate-400 hover:bg-slate-100 rounded-lg"
-                                    >
-                                        <X size={20} />
-                                    </button>
-                                )}
-                            </form>
-                        ) : (
-                            <div className="relative">
-                                <Box size={18} className="absolute top-3 left-3 text-slate-400 pointer-events-none" />
-                                <select 
-                                    value={currentPalette}
-                                    onChange={handlePaletteSelect}
-                                    className="block w-full pl-10 pr-10 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 font-bold text-slate-800 appearance-none cursor-pointer"
-                                    disabled={isValidated}
-                                >
-                                    {activePalettes.map(p => (
-                                        <option key={p} value={p}>{p}</option>
-                                    ))}
-                                    <option value="___NEW___" className="text-indigo-600 font-bold bg-indigo-50">+ Nouvelle Palette...</option>
-                                </select>
-                                <div className="absolute inset-y-0 right-0 flex items-center px-3 pointer-events-none text-slate-500">
-                                    <ChevronDown size={16} />
-                                </div>
-                            </div>
-                        )}
-                        
-                        <div className="flex items-center justify-between mt-2">
-                            <p className="text-xs text-slate-400">Assignez une palette avant de scanner.</p>
-                            <label className="flex items-center gap-1.5 cursor-pointer">
-                                <input 
-                                    type="checkbox" 
-                                    checked={filterByPalette} 
-                                    onChange={(e) => setFilterByPalette(e.target.checked)}
-                                    className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300"
-                                />
-                                <span className="text-[10px] font-medium text-slate-600">Filtrer vue</span>
-                            </label>
-                        </div>
-                    </div>
-                )}
-
-                {/* Main Input: Scanner */}
-                {hasRight('scan_items') && (
-                    <BarcodeScanner 
-                        items={invoiceItems}
-                        onScan={handleScan} 
-                        onSearch={setSearchQuery}
-                        disabled={isValidated} 
-                    />
-                )}
-                
-                <div className="text-[10px] text-slate-400 text-center -mt-2 mb-2">
-                    Format attendu: CodeCable;NuméroOrdre;Quantité
-                </div>
-
-                {/* Recent Activity */}
-                <div className="flex-1 bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col min-h-[200px]">
-                  <div className="p-3 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
-                    <h3 className="font-semibold text-slate-700 text-sm">Activité Récente</h3>
-                    {appMode === 'DELIVERY' && filterByPalette && currentPalette && (
-                         <span className="text-[10px] bg-slate-200 px-2 py-0.5 rounded text-slate-600 font-bold">{currentPalette}</span>
-                    )}
-                  </div>
-                  <div className="overflow-auto flex-1 custom-scrollbar">
-                    {recentActivityDisplay.length === 0 ? (
-                      <div className="p-8 text-center text-slate-400 text-xs">
-                          {appMode === 'DELIVERY' && filterByPalette ? "Aucun scan sur cette palette." : "Aucun article scanné."}
-                      </div>
-                    ) : (
-                      <ul className="divide-y divide-slate-100">
-                        {recentActivityDisplay.map((item) => (
-                          <li key={item.id} className="p-3 hover:bg-slate-50 flex justify-between items-center text-sm">
-                            <div className="overflow-hidden mr-2">
-                                <span className="font-bold text-slate-800 block truncate">{item.code}</span>
-                                <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                                    {item.paletteId !== 'ZONE_RECEPTION' && (
-                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-600 text-[10px] font-medium border border-amber-100">
-                                            {item.paletteId}
-                                        </span>
-                                    )}
-                                    {item.orderNumber && (
-                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 text-blue-600 text-[10px] font-medium border border-blue-100">
-                                            #{item.orderNumber}
-                                        </span>
-                                    )}
-                                </div>
-                            </div>
-                            <span className={`text-sm font-bold ${item.quantity > 0 ? uiConfig.themeColor : 'text-rose-600'}`}>
-                                {item.quantity > 0 ? '+' : ''}{item.quantity}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Right Column: Table */}
-              <div className="w-full lg:w-2/3 flex flex-col gap-4 lg:h-full">
-                <div className="flex-1 min-h-[300px] lg:min-h-0 relative">
-                    {appMode === 'DELIVERY' && filterByPalette && currentPalette && (
-                         <div className="absolute top-4 right-16 z-10">
-                             <div className="flex items-center gap-1 bg-indigo-50 text-indigo-700 px-2 py-1 rounded text-xs font-bold border border-indigo-100 shadow-sm">
-                                 <Filter size={12} />
-                                 Filtre: {currentPalette}
-                             </div>
-                         </div>
-                    )}
-                    <ReconciliationTable 
-                        data={reconciliationData} 
-                        onEdit={(row) => canEdit && setEditingItem(row)}
-                        readOnly={!canEdit}
-                    />
-                </div>
-                
-                {reconciliationData.length > 0 && (
-                     <div className="flex justify-end pt-2 pb-6 md:pb-0">
-                        {isValidated ? (
-                            !hasRight('edit') ? (
-                                <button 
-                                    disabled
-                                    className="w-full md:w-auto px-6 py-3 bg-emerald-100 text-emerald-600 rounded-xl font-bold shadow-none flex items-center justify-center gap-2 cursor-not-allowed border border-emerald-200"
-                                >
-                                    <CheckCheck size={20} />
-                                    <span>Session Clôturée</span>
-                                </button>
-                            ) : (
-                                <div className="flex gap-2 w-full md:w-auto">
-                                    {hasRight('edit_quantities') && kpiStats.anomalyCount > 0 && (
-                                        <button className="flex-1 md:flex-none px-4 py-3 bg-white text-orange-600 border border-orange-200 hover:bg-orange-50 rounded-xl font-bold shadow-sm transition-all flex items-center justify-center gap-2">
-                                            <AlertCircle size={20} />
-                                            <span>Traiter Manquants</span>
-                                        </button>
-                                    )}
-                                    {hasRight('change_status') && appMode === 'DELIVERY' && (
-                                        <button className="flex-1 md:flex-none px-4 py-3 bg-white text-sky-600 border border-sky-200 hover:bg-sky-50 rounded-xl font-bold shadow-sm transition-all flex items-center justify-center gap-2">
-                                            <Truck size={20} />
-                                            <span>Livrer</span>
-                                        </button>
-                                    )}
-                                    {hasRight('change_status') && appMode === 'RECEPTION' && (
-                                        <button className="flex-1 md:flex-none px-4 py-3 bg-white text-indigo-600 border border-indigo-200 hover:bg-indigo-50 rounded-xl font-bold shadow-sm transition-all flex items-center justify-center gap-2">
-                                            <Package size={20} />
-                                            <span>Entrée Stock</span>
-                                        </button>
-                                    )}
-                                    {hasRight('change_status') && (
-                                        <button 
-                                            onClick={handleValidation}
-                                            className="flex-1 md:flex-none px-6 py-3 bg-indigo-600 text-white rounded-xl font-bold shadow-lg hover:bg-indigo-700 transition-all flex items-center justify-center gap-2"
-                                        >
-                                            <Save size={20} />
-                                            <span>Mettre à jour</span>
-                                        </button>
-                                    )}
-                                </div>
-                            )
-                        ) : hasRight('change_status') && (
-                            <button 
-                                onClick={handleValidation}
-                                className={`w-full md:w-auto px-6 py-3 ${uiConfig.bgColor} hover:opacity-90 text-white rounded-xl font-bold shadow-lg ${uiConfig.shadowColor} transition-all flex items-center justify-center gap-2`}
-                            >
-                                <CheckCheck size={20} />
-                                {uiConfig.validateBtn}
-                            </button>
-                        )}
-                     </div>
-                )}
-              </div>
-            </div>
+            <ReceptionWorkspace
+              reconciliationData={reconciliationData}
+              invoiceItems={invoiceItems}
+              scannedItems={scannedItems}
+              sessionMeta={sessionMeta}
+              recentActivity={recentActivityDisplay}
+              appMode={appMode}
+              uiConfig={uiConfig}
+              isValidated={isValidated}
+              canEdit={canEdit}
+              user={user || ''}
+              hasRight={hasRight}
+              onScan={handleScan}
+              onEditItem={(item) => canEdit && setEditingItem(item)}
+              onSaveExpected={handleSaveExpected}
+              onSaveScannedDirect={handleSaveScannedDirect}
+              onValidate={handleValidation}
+              onExport={handleExport}
+              onOpenReliquatReport={() => { setActiveTab(Tab.REPORT); setReliquatReportStatus('DRAFT'); }}
+              onExitSession={handleExitSession}
+              onLogout={handleLogout}
+            />
           )}
 
           {activeTab === Tab.REPORT && (
-            <div className="max-w-4xl mx-auto">
-              <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className={`${uiConfig.bgColor} p-2 rounded-lg`}>
-                      <FileText size={20} className="text-white" />
-                    </div>
-                    <div>
-                      <h2 className="text-lg font-bold text-slate-800">Rapport de Réception</h2>
-                      <p className="text-xs text-slate-500">{sessionMeta.reference} — {sessionMeta.thirdParty}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {hasRight('export_data') && (
-                      <button
-                        onClick={() => {
-                          const blob = new Blob([reportContent], { type: 'text/plain;charset=utf-8' });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement('a');
-                          a.href = url;
-                          a.download = `Rapport_${sessionMeta.reference}.txt`;
-                          a.click();
-                          URL.revokeObjectURL(url);
-                        }}
-                        className={`flex items-center gap-2 px-3 py-2 ${uiConfig.bgColor} text-white rounded-lg text-sm font-medium hover:opacity-90 transition-opacity`}
-                      >
-                        <FileText size={16} />
-                        Télécharger (.txt)
-                      </button>
-                    )}
-                    <button
-                      onClick={() => setActiveTab(Tab.RECEIPT)}
-                      className="flex items-center gap-2 px-3 py-2 bg-slate-100 text-slate-600 rounded-lg text-sm font-medium hover:bg-slate-200 transition-colors"
-                    >
-                      <ArrowLeftRight size={16} />
-                      Retour
-                    </button>
-                  </div>
-                </div>
-                <div className="p-6">
-                  {reportContent ? (
-                    <pre className="whitespace-pre-wrap font-mono text-sm text-slate-700 bg-slate-50 rounded-lg p-4 border border-slate-100 leading-relaxed">
-                      {reportContent}
-                    </pre>
-                  ) : (
-                    <div className="text-center py-12 text-slate-400">
-                      <FileText size={48} className="mx-auto mb-4 opacity-50" />
-                      <p className="text-lg font-medium">Aucun rapport généré</p>
-                      <p className="text-sm mt-1">Scannez des articles puis cliquez sur "Générer le rapport"</p>
-                    </div>
-                  )}
-                </div>
-              </div>
+            <div className="max-w-6xl mx-auto">
+              <ReliquatReportPanel
+                reconciliationData={reconciliationData}
+                sessionMeta={sessionMeta}
+                user={user || ''}
+                hasRight={hasRight}
+                decisions={reliquatDecisions}
+                onDecisionsChange={setReliquatDecisions}
+                reportStatus={reliquatReportStatus}
+                onStatusChange={setReliquatReportStatus}
+              />
 
-              <div className="mt-6 bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-200">
-                  <h3 className="text-sm font-bold text-slate-600 uppercase">Résumé des écarts</h3>
-                </div>
-                <div className="divide-y divide-slate-100">
-                  {reconciliationData.filter(r => r.status !== 'MATCH').length === 0 ? (
-                    <div className="p-6 text-center text-emerald-600">
-                      <CheckCheck size={32} className="mx-auto mb-2" />
-                      <p className="font-medium">Aucun écart détecté</p>
-                      <p className="text-sm text-slate-500 mt-1">La réception est conforme à la facture</p>
-                    </div>
-                  ) : (
-                    reconciliationData.filter(r => r.status !== 'MATCH').map((r, i) => (
-                      <div key={i} className="px-6 py-4 flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <span className={`w-2 h-2 rounded-full ${
-                            r.status === 'MISSING' ? 'bg-rose-500' :
-                            r.status === 'PARTIAL' ? 'bg-amber-500' :
-                            'bg-blue-500'
-                          }`} />
-                          <div>
-                            <p className="text-sm font-medium text-slate-800">{r.item.code}</p>
-                            <p className="text-xs text-slate-500">{r.item.designation}</p>
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-sm font-bold text-slate-800">
-                            {r.scannedQuantity} / {r.item.expectedQuantity}
-                          </p>
-                          <p className={`text-xs font-medium ${
-                            r.status === 'MISSING' ? 'text-rose-600' :
-                            r.status === 'PARTIAL' ? 'text-amber-600' :
-                            'text-blue-600'
-                          }`}>
-                            {r.status === 'EXTRA' ? `+${r.diff}` : r.diff}
-                          </p>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
+              <div className="mt-4 flex justify-center">
+                <button
+                  onClick={() => setActiveTab(Tab.RECEIPT)}
+                  className="flex items-center gap-2 px-4 py-2 bg-slate-100 text-slate-600 rounded-lg text-sm font-medium hover:bg-slate-200 transition-colors"
+                >
+                  <ArrowLeftRight size={16} />
+                  Retour à la réception
+                </button>
               </div>
             </div>
           )}
@@ -1444,6 +1215,8 @@ export default function App() {
                 data={editingItem} 
                 onClose={() => setEditingItem(null)} 
                 onSave={handleUpdateQuantity} 
+                onSaveExpected={handleSaveExpected}
+                onSaveScanned={handleSaveScanned}
             />
         )}
         {showPackingList && sessionMeta && sessionMeta.clientDetails && (

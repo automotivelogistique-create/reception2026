@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { debounce } from '../utils/debounce';
 
 interface SSEHandlers {
-  onSessionsChanged?: () => void;
+  onSessionsChanged?: (sessionId?: string) => void;
   onSessionScanned?: (sessionId: string) => void;
   onConfigChanged?: () => void;
   onRightsChanged?: () => void;
@@ -18,8 +18,8 @@ export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
 
-  const debouncedSessionsChanged = useRef(debounce(() => {
-    handlersRef.current.onSessionsChanged?.();
+  const debouncedSessionsChanged = useRef(debounce((sessionId?: string) => {
+    handlersRef.current.onSessionsChanged?.(sessionId);
   }, 500));
 
   useEffect(() => {
@@ -27,8 +27,13 @@ export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs
 
     const es = new EventSource(`${API_BASE}/api/events?token=${token}`);
 
-    es.addEventListener('sessions_changed', () => {
-      debouncedSessionsChanged.current();
+    es.addEventListener('sessions_changed', (e: MessageEvent) => {
+      try {
+        const { session_id } = JSON.parse(e.data);
+        debouncedSessionsChanged.current(session_id);
+      } catch {
+        debouncedSessionsChanged.current();
+      }
     });
 
     es.addEventListener('session_scanned', (e: MessageEvent) => {

@@ -184,7 +184,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
   };
 
   const toggleRight = (featureId: string, role: Role) => {
-    setRights(rights.map(r => {
+    setRights(prev => prev.map(r => {
       if (r.id === featureId) {
         return {
           ...r,

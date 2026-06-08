@@ -1,0 +1,267 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { ReconciliationStatus, ScannedItem, SessionMetadata, AppMode } from '../types';
+import { ReconciliationTable } from './ReconciliationTable';
+import { UnifiedSearchScan } from './UnifiedSearchScan';
+import { Scan, CheckCheck, History, FileText, Clock, AlertTriangle, Home, Filter, X, Box, Check } from 'lucide-react';
+
+interface DesktopReceptionViewProps {
+  reconciliationData: ReconciliationStatus[];
+  filteredData: ReconciliationStatus[];
+  invoiceItems: import('../types').InvoiceItem[];
+  scannedItems: ScannedItem[];
+  sessionMeta: SessionMetadata;
+  recentActivity: ScannedItem[];
+  appMode: AppMode;
+  uiConfig: { bgColor: string; themeColor: string; borderColor: string; bgLight: string; shadowColor: string; validateBtn: string; mainIcon: React.ComponentType<any>; };
+  isValidated: boolean;
+  canEdit: boolean;
+  user: string;
+  hasRight: (id: string) => boolean;
+  anomalyCount: number;
+  filterEcartOnly: boolean;
+  onToggleFilter: (v: boolean) => void;
+  onScan: (code: string, qty?: number, orderNum?: string) => void;
+  onEditItem: (item: ReconciliationStatus) => void;
+  onValidate: () => void;
+  onExport: () => void;
+  onOpenReliquatReport: () => void;
+  onExitSession: () => void;
+  onLogout: () => void;
+}
+
+export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
+  reconciliationData, filteredData, sessionMeta, recentActivity, appMode, uiConfig,
+  isValidated, canEdit, user, hasRight, anomalyCount, filterEcartOnly, onToggleFilter,
+  onScan, onEditItem, onValidate, onExport, onOpenReliquatReport, onExitSession, onLogout,
+}) => {
+  const recentDisplay = recentActivity.slice(0, 10);
+  const [selectedArticle, setSelectedArticle] = useState<ReconciliationStatus | null>(null);
+  const [qtyInput, setQtyInput] = useState(1);
+  const qtyInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectedArticle && qtyInputRef.current) {
+      qtyInputRef.current.focus();
+      qtyInputRef.current.select();
+    }
+  }, [selectedArticle]);
+
+  const handleDirectBarcode = (raw: string) => {
+    const parts = raw.split(';');
+    const code = parts[0].trim();
+    const orderNum = parts.length >= 3 ? parts[1].trim() : undefined;
+    const qty = parseInt(parts[parts.length - 1]) || 1;
+    onScan(code, qty, orderNum);
+  };
+
+  const handleSelectArticle = (article: ReconciliationStatus) => {
+    setSelectedArticle(article);
+    setQtyInput(1);
+  };
+
+  const handleConfirmQty = () => {
+    if (!selectedArticle) return;
+    onScan(selectedArticle.item.code, qtyInput, selectedArticle.item.orderNumber);
+    setSelectedArticle(null);
+    setQtyInput(1);
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* ── Internal Desktop Header Bar ── */}
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200 px-5 py-3 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <h2 className="text-lg font-bold text-slate-800">
+            Session <span className="text-indigo-600">{sessionMeta.reference}</span>
+          </h2>
+          {isValidated ? (
+            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+              <CheckCheck size={12} className="mr-1" /> Clôturé
+            </span>
+          ) : (
+            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">
+              <Clock size={12} className="mr-1" /> En Cours
+            </span>
+          )}
+          <span className="text-xs text-slate-400 ml-1">| {sessionMeta.thirdParty}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => onToggleFilter(!filterEcartOnly)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors border ${
+              filterEcartOnly
+                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            <Filter size={14} />
+            Écarts uniquement
+            {filterEcartOnly && <X size={14} className="ml-0.5" onClick={(e) => { e.stopPropagation(); onToggleFilter(false); }} />}
+          </button>
+
+          {hasRight('exporter_donnees_pdf_excel') && (
+            <button onClick={onExport}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold hover:bg-emerald-700 transition-colors"
+            >
+              <FileText size={14} />
+              Export Excel
+            </button>
+          )}
+
+          {hasRight('generate_reliquat_report') && (
+            <button onClick={onOpenReliquatReport}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold hover:bg-rose-100 transition-colors"
+            >
+              <AlertTriangle size={14} />
+              Rapport Litige
+            </button>
+          )}
+
+          <button onClick={onExitSession}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-slate-500 hover:text-slate-800 border border-slate-200 rounded-lg text-xs font-bold hover:bg-slate-50 transition-colors"
+          >
+            <Home size={14} />
+            Sessions
+          </button>
+        </div>
+      </div>
+
+      {/* ── Grid Layout: 3 cols table + 1 col sidebar ── */}
+      <div className="lg:grid lg:grid-cols-4 gap-6">
+        {/* Left: Scan + Table (col-span-3) */}
+        <div className="lg:col-span-3 flex flex-col gap-4">
+          {/* Scan Zone */}
+          {hasRight('scan_articles') && (
+            <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+              <div className="flex items-center gap-3 mb-3">
+                <div className={`${uiConfig.bgColor} p-2 rounded-lg`}>
+                  <Scan size={20} className="text-white" />
+                </div>
+                <h3 className="font-bold text-slate-700 text-sm">Zone de Saisie & Scan Tactile</h3>
+              </div>
+
+              {!selectedArticle ? (
+                <UnifiedSearchScan
+                  articles={reconciliationData}
+                  onSelectArticle={handleSelectArticle}
+                  onBarcodeDetect={handleDirectBarcode}
+                  disabled={isValidated}
+                />
+              ) : (
+                /* Quantity Confirmation */
+                <div className="bg-white p-4 rounded-2xl shadow-md border-2 border-indigo-100 animate-in fade-in zoom-in-95 duration-200">
+                  <div className="flex justify-between items-start mb-3">
+                    <div>
+                      <div className="text-xs text-indigo-500 font-bold uppercase mb-1">Article Sélectionné</div>
+                      <h3 className="font-bold text-slate-800 text-lg">{selectedArticle.item.code}</h3>
+                      <p className="text-sm text-slate-500 line-clamp-1">{selectedArticle.item.designation}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedArticle(null); setQtyInput(1); }}
+                      className="p-1 hover:bg-slate-100 rounded-full text-slate-400"
+                    >
+                      <X size={20} />
+                    </button>
+                  </div>
+
+                  <div className="flex gap-3 items-end">
+                    <div className="flex-1">
+                      <label className="block text-xs font-bold text-slate-500 mb-1">Quantité Reçue</label>
+                      <div className="relative">
+                        <Box size={20} className="absolute top-3 left-3 text-slate-400" />
+                        <input
+                          ref={qtyInputRef}
+                          type="number"
+                          min="1"
+                          value={qtyInput}
+                          onChange={(e) => setQtyInput(parseInt(e.target.value) || 0)}
+                          className="block w-full pl-10 pr-4 py-3 bg-white border-2 border-indigo-500 rounded-xl text-lg font-bold text-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100"
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleConfirmQty}
+                      className="flex-shrink-0 px-6 py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 shadow-lg shadow-indigo-200 transition-all flex items-center gap-2"
+                    >
+                      <Check size={20} />
+                      Confirmer
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Reconciliation Table */}
+          <div className="flex-1 min-h-[300px] lg:min-h-0 relative">
+            <ReconciliationTable
+              data={filteredData}
+              onRowClick={(row) => canEdit && onEditItem(row)}
+              onEdit={(row) => canEdit && onEditItem(row)}
+              readOnly={!canEdit}
+            />
+          </div>
+        </div>
+
+        {/* Right: History + Finalization (col-span-1) */}
+        <div className="lg:col-span-1 flex flex-col gap-4">
+          <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
+            <div className="p-3 border-b border-slate-100 bg-slate-50 flex items-center gap-2">
+              <History size={14} className="text-slate-500" />
+              <h3 className="font-semibold text-slate-700 text-sm">Historique Récent</h3>
+            </div>
+            <div className="overflow-auto max-h-[300px] custom-scrollbar">
+              {recentDisplay.length === 0 ? (
+                <div className="p-6 text-center text-slate-400 text-xs">Aucun scan récent.</div>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {recentDisplay.map((item) => (
+                    <li key={item.id} className="p-3 hover:bg-slate-50 flex justify-between items-center text-sm">
+                      <div className="overflow-hidden mr-2 flex-1">
+                        <span className="font-bold text-slate-800 block truncate max-w-[120px]">{item.code}</span>
+                        <span className="text-[10px] text-slate-400">
+                          {item.operator} • {new Date(item.timestamp).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </div>
+                      <span className={`text-sm font-bold flex-shrink-0 ${item.quantity > 0 ? 'text-indigo-600' : 'text-rose-600'}`}>
+                        {item.quantity > 0 ? '+' : ''}{item.quantity}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col gap-3 sticky top-4">
+            <h3 className="font-bold text-slate-700 text-sm flex items-center gap-2">
+              <CheckCheck size={16} className="text-emerald-600" />
+              Finalisation
+            </h3>
+            <div className="space-y-1 text-xs text-slate-500">
+              <p><strong className="text-slate-700">{filteredData.length}</strong> lignes chargées</p>
+              <p><strong className="text-rose-600">{anomalyCount}</strong> écart(s) détecté(s)</p>
+              <p className="text-slate-400 text-[10px] mt-2">
+                Vérifiez les écarts avant de clôturer. Les lignes en anomalie nécessitent une décision.
+              </p>
+            </div>
+            {isValidated ? (
+              hasRight('change_session_status') && (
+                <button onClick={onValidate}
+                  className="w-full py-2.5 bg-white text-indigo-600 border border-indigo-200 rounded-lg font-bold text-sm hover:bg-indigo-50 transition-colors flex items-center justify-center gap-2">
+                  <CheckCheck size={16} /> Mettre à jour
+                </button>
+              )
+            ) : hasRight('change_session_status') ? (
+              <button onClick={onValidate}
+                className="w-full py-2.5 bg-indigo-600 text-white rounded-lg font-bold text-sm hover:bg-indigo-700 transition-colors flex items-center justify-center gap-2 shadow-sm">
+                <CheckCheck size={16} /> Clôturer la Réception
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

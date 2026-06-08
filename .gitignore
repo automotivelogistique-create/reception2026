@@ -23,8 +23,28 @@ dist-ssr
 *.sln
 *.sw?
 
+# Android / Capacitor
+android/
+*.apk
+*.aab
+
+# Backups
+backups/
+*.sql.gz
+
+# Generated reports
+session-report-*.md
+
+# Docker images (tarballs)
+docker-images/
+
+# Opencode agent config
+.opencode/
+
 # Python
-backend/venv/
-backend/__pycache__/
-backend/**/*.pyc
-backend/.env
+**/venv/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.db
+**/.env

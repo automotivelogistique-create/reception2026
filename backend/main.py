@@ -89,6 +89,41 @@ async def lifespan(app: FastAPI):
             await db.commit()
             logger.info("Default users created")
 
+    async with async_session() as db:
+        from models import RoleRight
+
+        result = await db.execute(select(RoleRight))
+        if not result.scalars().first():
+            default_rights = [
+                {"id": "create_session", "name": "Créer une session (Réception/Livraison)", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": True, "Portail": False}},
+                {"id": "import_invoice", "name": "Importer des lignes de facture", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": True, "Portail": False}},
+                {"id": "scan_articles", "name": "Scanner des articles", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": True, "Portail": False}},
+                {"id": "modifier_quantites_lignes", "name": "Modifier quantités / lignes", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": True, "Portail": False}},
+                {"id": "change_session_status", "name": "Changer statut session (Draft→Verified→Completed)", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": True, "Portail": False}},
+                {"id": "block_session", "name": "Bloquer / Débloquer une session", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
+                {"id": "delete_session", "name": "Supprimer une session", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
+                {"id": "manage_articles", "name": "Gérer les articles (CRUD)", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
+                {"id": "manage_clients", "name": "Gérer les clients", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
+                {"id": "manage_suppliers", "name": "Gérer les fournisseurs", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
+                {"id": "view_dashboard", "name": "Voir Dashboard & KPIs", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": True, "Portail": False}},
+                {"id": "generate_report", "name": "Générer rapport de réception", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": True, "Portail": False}},
+                {"id": "exporter_donnees_pdf_excel", "name": "Exporter données (PDF/Excel)", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
+                {"id": "system_config", "name": "Configurer paramètres système", "roles": {"Administrateur": True, "Superviseur": False, "Magasinier": False, "Portail": False}},
+                {"id": "manage_kpis", "name": "Gérer KPIs personnalisés", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
+                {"id": "view_stats", "name": "Voir statistiques sessions", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": True, "Portail": False}},
+                {"id": "manage_users", "name": "Gérer les utilisateurs", "roles": {"Administrateur": True, "Superviseur": False, "Magasinier": False, "Portail": False}},
+                {"id": "access_settings", "name": "Accès Paramètres & Droits", "roles": {"Administrateur": True, "Superviseur": False, "Magasinier": False, "Portail": False}},
+                {"id": "generate_reliquat_report", "name": "Générer rapport reliquats fournisseur", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": True, "Portail": False}},
+                {"id": "edit_reliquat_notes", "name": "Saisir décision GD et notes", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
+                {"id": "verify_reliquat_magasin", "name": "Valider vérification magasin", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": True, "Portail": False}},
+                {"id": "export_reliquat_excel", "name": "Exporter rapport litige Excel", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
+                {"id": "finalize_reliquat_report", "name": "Finaliser / verrouiller rapport", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
+            ]
+            for r in default_rights:
+                db.add(RoleRight(feature_id=r["id"], feature_name=r["name"], roles=r["roles"]))
+            await db.commit()
+            logger.info("Default rights seeded")
+
     yield
 
     logger.info("Shutting down Logistique API")

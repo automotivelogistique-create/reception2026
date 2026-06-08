@@ -6,7 +6,7 @@ from uuid import UUID
 
 from database import get_db
 from models import Session as SessionModel, InvoiceItem, ScannedItem
-from schemas import SessionCreate, SessionUpdate, SessionOut, SessionListOut, SessionDetail, InvoiceItemOut, ScannedItemOut, InvoiceItemCreate, ScannedItemCreate
+from schemas import SessionCreate, SessionUpdate, SessionOut, SessionListOut, SessionDetail, InvoiceItemOut, ScannedItemOut, InvoiceItemCreate, InvoiceItemUpdate, ScannedItemCreate
 from auth import get_current_user, require_right
 from models import User
 from routes.events import get_event_bus, EventBus
@@ -127,7 +127,7 @@ async def create_session(data: SessionCreate, db: AsyncSession = Depends(get_db)
 
 
 @router.put("/{session_id}", response_model=SessionOut)
-async def update_session(session_id: UUID, data: SessionUpdate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("change_status")), bus: EventBus = Depends(get_event_bus)):
+async def update_session(session_id: UUID, data: SessionUpdate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("change_session_status")), bus: EventBus = Depends(get_event_bus)):
     result = await db.execute(select(SessionModel).where(SessionModel.id == session_id))
     session = result.scalar_one_or_none()
     if not session:
@@ -179,8 +179,29 @@ async def add_invoice_item(session_id: UUID, data: InvoiceItemCreate, db: AsyncS
     return item
 
 
+@router.put("/{session_id}/items", response_model=InvoiceItemOut)
+async def update_invoice_item(session_id: UUID, data: InvoiceItemUpdate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("modifier_quantites_lignes")), bus: EventBus = Depends(get_event_bus)):
+    result = await db.execute(
+        select(InvoiceItem)
+        .where(
+            InvoiceItem.session_id == session_id,
+            InvoiceItem.code == data.code,
+            InvoiceItem.order_number == data.order_number,
+        )
+    )
+    item = result.scalar_one_or_none()
+    if not item:
+        raise HTTPException(status_code=404, detail="Article non trouve dans la session")
+
+    item.expected_qty = data.expected_qty
+    await db.commit()
+    await db.refresh(item)
+    await bus.publish("sessions_changed", {"session_id": str(session_id)})
+    return item
+
+
 @router.post("/{session_id}/scans", response_model=ScannedItemOut, status_code=status.HTTP_201_CREATED)
-async def add_scan(session_id: UUID, data: ScannedItemCreate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("scan_items")), bus: EventBus = Depends(get_event_bus)):
+async def add_scan(session_id: UUID, data: ScannedItemCreate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("scan_articles")), bus: EventBus = Depends(get_event_bus)):
     result = await db.execute(select(SessionModel).where(SessionModel.id == session_id))
     session = result.scalar_one_or_none()
     if not session:

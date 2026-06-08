@@ -107,6 +107,12 @@ class InvoiceItemCreate(BaseModel):
     colis: Optional[str] = None
 
 
+class InvoiceItemUpdate(BaseModel):
+    code: str
+    order_number: Optional[str] = None
+    expected_qty: float
+
+
 class InvoiceItemOut(BaseModel):
     id: UUID
     session_id: UUID

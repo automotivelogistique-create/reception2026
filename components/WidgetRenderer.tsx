@@ -132,7 +132,7 @@ export const WidgetRenderer: React.FC<WidgetRendererProps> = ({ widget, sessions
                         ) : (
                             // Pie chart
                             <div className="h-full w-full flex flex-col">
-                                <ResponsiveContainer width="100%" height="90%">
+                                <ResponsiveContainer width="100%" height="90%" minHeight={200}>
                                     <PieChart>
                                         <Pie
                                             data={data}

@@ -9,6 +9,7 @@ COPY package.json package-lock.json ./
 # Install dependencies
 RUN npm ci --ignore-scripts
 
+ARG CACHEBUST
 # Copy source code
 COPY . .
 
@@ -17,6 +18,7 @@ RUN npm run build
 
 # Stage 2: Serve
 FROM nginx:alpine
+ARG CACHEBUST
 
 # Copy custom nginx configuration
 COPY nginx.conf /etc/nginx/conf.d/default.conf

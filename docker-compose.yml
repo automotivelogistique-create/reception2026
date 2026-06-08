@@ -26,6 +26,7 @@ services:
   backend:
     build: ./backend
     container_name: logistique-api
+    image: logistique/backend:latest
     environment:
       - DATABASE_URL=postgresql+asyncpg://logistique:logistique_pass@postgres:5432/logistique_db
       - JWT_SECRET=super-secret-jwt-key-change-in-production
@@ -47,8 +48,10 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: logistique-nginx
+    image: logistique/nginx:latest
     ports:
       - "8080:80"
+      - "80:80"
     depends_on:
       - backend
     restart: unless-stopped
