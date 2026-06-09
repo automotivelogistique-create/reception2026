@@ -138,6 +138,8 @@ class ScannedItemCreate(BaseModel):
     palette_id: Optional[str] = None
     source: Optional[str] = "SCAN"
     operator: Optional[str] = None
+    qc_required: Optional[bool] = None
+    qc_status: Optional[str] = None
 
 
 class ScannedItemOut(BaseModel):
@@ -152,6 +154,10 @@ class ScannedItemOut(BaseModel):
     source: Optional[str]
     operator: Optional[str]
     scanned_at: datetime
+    qc_required: Optional[bool] = False
+    qc_status: Optional[str] = None
+    qc_checked_by: Optional[str] = None
+    qc_checked_at: Optional[datetime] = None
 
     model_config = {"from_attributes": True}
 
@@ -255,6 +261,34 @@ class DashboardStats(BaseModel):
     sessions_by_status: dict
     recent_sessions: list[dict]
     sessions_summary: list[dict] = []
+
+
+# --- Quality Red List ---
+class QualityRedListCreate(BaseModel):
+    article_code: str
+    designation: Optional[str] = None
+    reason: str
+
+
+class QualityRedListUpdate(BaseModel):
+    reason: str
+
+
+class QualityRedListOut(BaseModel):
+    id: UUID
+    article_code: str
+    designation: Optional[str]
+    reason: str
+    success_counter: int
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# --- QC Decision ---
+class QcDecision(BaseModel):
+    qc_status: str  # "approved" | "rejected"
+    qc_checked_by: str
 
 
 # --- Report ---

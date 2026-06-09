@@ -18,6 +18,19 @@ export interface ScannedItem {
   timestamp: Date;
   source: 'SCAN' | 'MANUAL' | 'CORRECTION';
   operator: string;
+  requiresQC?: boolean;
+  qcStatus?: 'pending' | 'approved' | 'rejected';
+  qcCheckedBy?: string;
+  qcCheckedAt?: string;
+}
+
+export interface QualityRedListEntry {
+  id: string;
+  article_code: string;
+  designation: string | null;
+  reason: string;
+  success_counter: number;
+  created_at: string;
 }
 
 export interface ReconciliationStatus {
@@ -156,4 +169,5 @@ export const DEFAULT_RIGHTS: FeatureRight[] = [
   { id: 'verify_reliquat_magasin', name: 'Valider vérification magasin', roles: { Administrateur: true, Superviseur: true, Magasinier: true, Portail: false } },
   { id: 'export_reliquat_excel', name: 'Exporter rapport litige Excel', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
   { id: 'finalize_reliquat_report', name: 'Finaliser / verrouiller rapport', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
+  { id: 'manage_quality_red_list', name: 'Gérer la liste rouge qualité', roles: { Administrateur: true, Superviseur: true, Magasinier: false, Portail: false } },
 ];

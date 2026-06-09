@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { ReconciliationStatus, ScannedItem, SessionMetadata, AppMode } from '../types';
 import { UnifiedSearchScan } from './UnifiedSearchScan';
 import { ModificationHistory } from './ModificationHistory';
@@ -29,6 +29,8 @@ interface MobileReceptionViewProps {
   onValidate: () => void;
   onExitSession: () => void;
   onLogout: () => void;
+  onQcDecision?: (scanId: string, qcStatus: 'approved' | 'rejected') => void;
+  redList?: string[];
 }
 
 const STATUS_BADGE: Record<string, { label: string; bg: string; border: string }> = {
@@ -43,6 +45,7 @@ export const MobileReceptionView: React.FC<MobileReceptionViewProps> = ({
   isValidated, canEdit, user, hasRight, onScan, onEditItem, onSaveExpected, onSaveScannedDirect,
   onValidate, onExitSession, onLogout, filterEcartOnly, onToggleFilter,
   showHistory, onToggleHistory,
+  onQcDecision, redList, scannedItems,
 }) => {
   const [selectedArticle, setSelectedArticle] = useState<ReconciliationStatus | null>(null);
   const [addQty, setAddQty] = useState<number | ''>('');
@@ -113,6 +116,7 @@ export const MobileReceptionView: React.FC<MobileReceptionViewProps> = ({
   };
 
   const recentForHistory = recentActivity.slice(0, 20);
+  const hasPendingQc = useMemo(() => scannedItems.some(s => s.requiresQC && s.qcStatus === 'pending'), [scannedItems]);
 
   return (
     <div className="min-h-screen bg-[#374756] pb-28 md:pb-0">
@@ -402,6 +406,20 @@ export const MobileReceptionView: React.FC<MobileReceptionViewProps> = ({
                       </p>
                     </div>
                   </div>
+                  {/* QC Badge */}
+                  {row.details.some(d => d.requiresQC) && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {row.details.filter(d => d.requiresQC && d.qcStatus).map(d => (
+                        <span key={d.id} className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          d.qcStatus === 'approved' ? 'bg-emerald-100 text-emerald-700' :
+                          d.qcStatus === 'rejected' ? 'bg-rose-100 text-rose-700' :
+                          'bg-amber-100 text-amber-700'
+                        }`}>
+                          QC: {d.qcStatus === 'approved' ? 'Conforme' : d.qcStatus === 'rejected' ? 'Non-Conforme' : 'En attente'}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   {/* Location if present */}
                   {row.item.location && (
                     <p className="text-[10px] text-slate-400">
@@ -438,14 +456,36 @@ export const MobileReceptionView: React.FC<MobileReceptionViewProps> = ({
                   {recentForHistory.map((item) => (
                     <li key={item.id} className="px-4 py-2.5 flex justify-between items-center">
                       <div className="flex-1 mr-2">
-                        <span className="text-sm font-medium text-white/90 block truncate">{item.code}</span>
+                        <div className="flex items-center gap-1">
+                          <span className="text-sm font-medium text-white/90 block truncate">{item.code}</span>
+                          {item.requiresQC && item.qcStatus === 'pending' && (
+                            <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
+                          )}
+                          {item.qcStatus === 'approved' && (
+                            <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+                          )}
+                          {item.qcStatus === 'rejected' && (
+                            <span className="w-2 h-2 rounded-full bg-rose-400 shrink-0"></span>
+                          )}
+                        </div>
                         <span className="text-[10px] text-white/40">
                           {item.operator} • {new Date(item.timestamp).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
                         </span>
                       </div>
-                      <span className={`text-sm font-bold flex-shrink-0 ${item.quantity > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                        {item.quantity > 0 ? '+' : ''}{item.quantity}
-                      </span>
+                      {item.requiresQC && item.qcStatus === 'pending' && onQcDecision ? (
+                        <div className="flex gap-1 shrink-0">
+                          <button onClick={(e) => { e.stopPropagation(); onQcDecision(item.id, 'approved'); }} className="p-1 bg-emerald-500/30 text-emerald-300 rounded hover:bg-emerald-500/50 transition-colors" title="Conforme">
+                            <CheckCheck size={12} />
+                          </button>
+                          <button onClick={(e) => { e.stopPropagation(); onQcDecision(item.id, 'rejected'); }} className="p-1 bg-rose-500/30 text-rose-300 rounded hover:bg-rose-500/50 transition-colors" title="Non-Conforme">
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ) : (
+                        <span className={`text-sm font-bold flex-shrink-0 ${item.quantity > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                          {item.quantity > 0 ? '+' : ''}{item.quantity}
+                        </span>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -474,8 +514,14 @@ export const MobileReceptionView: React.FC<MobileReceptionViewProps> = ({
           <div className="flex gap-2">
             {hasRight('change_session_status') && (
               <button onClick={onValidate}
-                className="flex-1 py-3.5 bg-indigo-600 text-white rounded-xl font-bold shadow-xl shadow-indigo-600/30 flex items-center justify-center gap-2 text-base">
-                <CheckCheck size={22} /> {uiConfig.validateBtn}
+                disabled={hasPendingQc}
+                className={`flex-1 py-3.5 rounded-xl font-bold shadow-xl flex items-center justify-center gap-2 text-base transition-colors ${
+                  hasPendingQc
+                    ? 'bg-rose-500 text-white opacity-80 cursor-not-allowed'
+                    : 'bg-indigo-600 text-white shadow-indigo-600/30'
+                }`}>
+                {hasPendingQc ? <AlertTriangle size={22} /> : <CheckCheck size={22} />}
+                {hasPendingQc ? 'QC en attente' : uiConfig.validateBtn}
               </button>
             )}
             <button onClick={onExitSession}

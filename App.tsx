@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { LayoutDashboard, ListChecks, FileText, CheckCheck, LogOut, PlusCircle, Home, Truck, Box, Package, PackageCheck, Database, Users, Printer, Filter, ChevronDown, X, ArrowLeftRight, Clock, ChevronRight, Search, MoreHorizontal, Calendar, PlayCircle, Lock, AlertCircle, AlertTriangle, Save, Settings, Trash2 } from 'lucide-react';
 import { StatsCards } from './components/StatsCards';
 import { EditQuantityModal } from './components/EditQuantityModal';
@@ -57,6 +57,8 @@ export default function App() {
   const [isValidated, setIsValidated] = useState(false);
   const [reliquatDecisions, setReliquatDecisions] = useState<Record<string, ReliquatLineDecision>>({});
   const [reliquatReportStatus, setReliquatReportStatus] = useState<'DRAFT' | 'FINALIZED'>('DRAFT');
+  const [redList, setRedList] = useState<string[]>([]);
+  const redListFetched = useRef(false);
 
   const isDesktop = useMediaQuery('(min-width: 1024px)');
 
@@ -317,6 +319,13 @@ export default function App() {
           setArticlesDb(articles.map(a => ({ code: a.code, weight: a.weight || 0 })));
           setClientsDb(clients.map(c => ({ id: c.id, name: c.name, address: c.address || '', phone: c.phone || '', email: c.email || undefined })));
           setSuppliersDb(suppliers.map(s => ({ id: s.id, name: s.name, address: s.address || '', phone: s.phone || '', email: s.email || undefined })));
+          if (!redListFetched.current) {
+            try {
+              const list = await api.quality.listRedList();
+              setRedList(list.map(e => e.article_code.toUpperCase()));
+              redListFetched.current = true;
+            } catch (_) {}
+          }
         } catch (err) {
           console.error('Failed to load initial data:', err);
         }
@@ -349,6 +358,10 @@ export default function App() {
         timestamp: new Date(item.scanned_at),
         source: (item.source as 'SCAN' | 'MANUAL' | 'CORRECTION') || 'SCAN',
         operator: item.operator || user || '',
+        requiresQC: item.qc_required || false,
+        qcStatus: item.qc_status as 'pending' | 'approved' | 'rejected' | undefined,
+        qcCheckedBy: item.qc_checked_by || undefined,
+        qcCheckedAt: item.qc_checked_at || undefined,
       }));
       setInvoiceItems(items);
       setScannedItems(scans);
@@ -511,6 +524,10 @@ export default function App() {
               timestamp: new Date(item.scanned_at),
               source: (item.source as 'SCAN' | 'MANUAL' | 'CORRECTION') || 'SCAN',
               operator: item.operator || user || '',
+              requiresQC: item.qc_required || false,
+              qcStatus: item.qc_status as 'pending' | 'approved' | 'rejected' | undefined,
+              qcCheckedBy: item.qc_checked_by || undefined,
+              qcCheckedAt: item.qc_checked_at || undefined,
           }));
           
           const fullSession: SessionMetadata = {
@@ -583,6 +600,8 @@ export default function App() {
 
     const refItem = invoiceItems.find(i => i.code === code);
 
+    const isQcRequired = redList.includes(code.toUpperCase());
+
     const newItem: ScannedItem = {
       id: Date.now().toString(),
       code: code,
@@ -593,7 +612,9 @@ export default function App() {
       orderNumber: orderNum,
       timestamp: new Date(),
       source: 'SCAN',
-      operator: user || 'Unknown'
+      operator: user || 'Unknown',
+      requiresQC: isQcRequired,
+      qcStatus: isQcRequired ? 'pending' : undefined,
     };
 
     const snapshot = [...scannedItems];
@@ -612,12 +633,14 @@ export default function App() {
           palette_id: currentPalette || 'UNK',
           source: 'SCAN',
           operator: user || 'Unknown',
+          qc_required: isQcRequired,
+          qc_status: isQcRequired ? 'pending' : undefined,
         }),
         snapshot,
         rollback: (s: ScannedItem[]) => setScannedItems(s),
       });
     }
-  }, [currentPalette, invoiceItems, user, isValidated, sessionMeta, scannedItems, enqueue, toast]);
+  }, [currentPalette, invoiceItems, user, isValidated, sessionMeta, scannedItems, enqueue, toast, redList]);
 
   const handleSaveExpected = (code: string, orderNumber: string | undefined, newExpected: number) => {
     const orderNum = orderNumber ?? '';
@@ -684,6 +707,35 @@ export default function App() {
       });
     }
   };
+
+  const handleQcDecision = useCallback(async (scanId: string, qcStatus: 'approved' | 'rejected') => {
+    setScannedItems(prev => prev.map(s => s.id === scanId ? {
+      ...s,
+      qcStatus,
+      qcCheckedBy: user || 'Unknown',
+      qcCheckedAt: new Date().toISOString(),
+    } : s));
+
+    if (sessionMeta) {
+      try {
+        await api.sessions.updateScanQc(sessionMeta.id, scanId, {
+          qc_status: qcStatus,
+          qc_checked_by: user || 'Unknown',
+        });
+        if (qcStatus === 'rejected') {
+          const scan = scannedItems.find(s => s.id === scanId);
+          if (scan && redList.includes(scan.code.toUpperCase())) {
+            try {
+              const list = await api.quality.listRedList();
+              setRedList(list.map(e => e.article_code.toUpperCase()));
+            } catch (_) {}
+          }
+        }
+      } catch (err: any) {
+        toast(err.message || 'Erreur QC', 'error');
+      }
+    }
+  }, [sessionMeta, user, scannedItems, toast, redList]);
 
   const handleUpdateQuantity = async (newTotalQty: number) => {
     if (!editingItem) return;
@@ -1166,6 +1218,8 @@ export default function App() {
               onOpenReliquatReport={() => { setActiveTab(Tab.REPORT); setReliquatReportStatus('DRAFT'); }}
               onExitSession={handleExitSession}
               onLogout={handleLogout}
+              onQcDecision={handleQcDecision}
+              redList={redList}
             />
           )}
 

@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
-import { Settings, Users, Key, Clock, Shield, Plus, Trash2, Edit, Save, RefreshCcw } from 'lucide-react';
+import { Settings, Users, Key, Clock, Shield, Plus, Trash2, Edit, Save, RefreshCcw, AlertTriangle } from 'lucide-react';
 import { Role, FeatureRight, DEFAULT_RIGHTS, UserConfig } from '../types';
 import { useAuth } from '../AuthContext';
 import { api } from '../services/api';
 import { FormulaBuilder } from './FormulaBuilder';
 import { WidgetBuilder } from './WidgetBuilder';
+import { QualityAdminPanel } from './QualityAdminPanel';
 import { useToast } from '../components/Toast';
 
-type ConfigTab = 'Paramètres Système' | 'Droits d\'Accès' | 'Utilisateurs' | 'Gestion KPI';
+type ConfigTab = 'Paramètres Système' | 'Droits d\'Accès' | 'Utilisateurs' | 'Gestion KPI' | 'Liste Rouge Qualité';
 
 interface ConfigurationScreenProps {
   rights: FeatureRight[];
@@ -108,6 +109,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
     'Gestion KPI': 'manage_kpis',
     'Paramètres Système': 'system_config',
     'Utilisateurs': 'manage_users',
+    'Liste Rouge Qualité': 'manage_quality_red_list',
   };
   const allowedTabs = (Object.keys(tabRights) as ConfigTab[]).filter(t => hasRight(tabRights[t]));
 
@@ -747,6 +749,18 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
 
                     {/* Widget Builder */}
                     <WidgetBuilder />
+                </div>
+            </section>
+        )}
+
+        {activeTab === 'Liste Rouge Qualité' && hasRight('manage_quality_red_list') && (
+            <section className="bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden">
+                <div className="p-6 border-b border-slate-100 flex items-center gap-2 bg-slate-50">
+                    <AlertTriangle size={20} className="text-rose-600" />
+                    <h2 className="text-lg font-bold text-slate-800">Liste Rouge Qualité</h2>
+                </div>
+                <div className="p-6">
+                    <QualityAdminPanel />
                 </div>
             </section>
         )}

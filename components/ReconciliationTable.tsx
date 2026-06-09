@@ -25,6 +25,7 @@ export const ReconciliationTable: React.FC<Props> = ({ data, onRowClick }) => {
           <thead className="text-xs text-slate-500 uppercase bg-slate-50 sticky top-0 z-10 shadow-sm">
             <tr>
               <th className="px-4 py-3 font-medium w-28">STATUT</th>
+              <th className="px-4 py-3 font-medium w-16">QC</th>
               <th className="px-4 py-3 font-medium w-32">CODE</th>
               <th className="px-4 py-3 font-medium w-1/3">DÉSIGNATION</th>
               <th className="px-4 py-3 font-medium hidden md:table-cell">LOCATION</th>
@@ -36,7 +37,7 @@ export const ReconciliationTable: React.FC<Props> = ({ data, onRowClick }) => {
           <tbody className="divide-y divide-slate-100">
             {data.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-6 py-12 text-center text-slate-400">
+                <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
                   <div className="flex flex-col items-center gap-2">
                     <Box size={32} className="opacity-20" />
                     <p>Aucune donnée de facturation importée.</p>
@@ -71,6 +72,22 @@ export const ReconciliationTable: React.FC<Props> = ({ data, onRowClick }) => {
                         <AlertCircle size={12} className="mr-1" /> EXTRA
                       </span>
                     )}
+                  </td>
+                  <td className="px-4 py-3 text-center">
+                    {row.details.some(d => d.requiresQC) && (() => {
+                      const statuses = row.details.filter(d => d.requiresQC).map(d => d.qcStatus);
+                      const hasPending = statuses.some(s => s === 'pending');
+                      const allApproved = statuses.every(s => s === 'approved');
+                      return (
+                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          allApproved ? 'bg-emerald-100 text-emerald-700' :
+                          hasPending ? 'bg-amber-100 text-amber-700' :
+                          'bg-rose-100 text-rose-700'
+                        }`}>
+                          {allApproved ? 'OK' : hasPending ? '...' : 'NOK'}
+                        </span>
+                      );
+                    })()}
                   </td>
                   <td className="px-4 py-3 font-bold text-slate-800">
                     {row.item.code}

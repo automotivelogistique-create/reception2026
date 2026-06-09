@@ -60,8 +60,10 @@ export const api = {
     update: (id: string, data: { status?: string; palette_count?: number }) =>
       request<SessionApi>(`/api/sessions/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (id: string) => request<void>(`/api/sessions/${id}`, { method: 'DELETE' }),
-    addScan: (sessionId: string, data: { code: string; quantity: number; order_number?: string; designation?: string; location?: string; palette_id?: string; source?: string; operator?: string }) =>
+    addScan: (sessionId: string, data: { code: string; quantity: number; order_number?: string; designation?: string; location?: string; palette_id?: string; source?: string; operator?: string; qc_required?: boolean; qc_status?: string }) =>
       request<ScannedItemApi>(`/api/sessions/${sessionId}/scans`, { method: 'POST', body: JSON.stringify(data) }),
+    updateScanQc: (sessionId: string, scanId: string, data: { qc_status: string; qc_checked_by: string }) =>
+      request<ScannedItemApi>(`/api/sessions/${sessionId}/scans/${scanId}/qc`, { method: 'PUT', body: JSON.stringify(data) }),
     updateItemExpected: (sessionId: string, data: { code: string; order_number?: string; expected_qty: number }) =>
       request<InvoiceItemApi>(`/api/sessions/${sessionId}/items`, { method: 'PUT', body: JSON.stringify(data) }),
     stats: (id: string) => request<SessionStatsApi>(`/api/sessions/${id}/stats`),
@@ -106,6 +108,13 @@ export const api = {
 
   reports: {
     generate: (sessionId: string) => request<{ report: string }>(`/api/reports/${sessionId}`),
+  },
+
+  quality: {
+    listRedList: () => request<Array<QualityRedListApi>>('/api/quality/red-list'),
+    addToRedList: (data: { article_code: string; designation?: string; reason: string }) =>
+      request<QualityRedListApi>('/api/quality/red-list', { method: 'POST', body: JSON.stringify(data) }),
+    removeFromRedList: (entryId: string) => request<void>(`/api/quality/red-list/${entryId}`, { method: 'DELETE' }),
   },
 
   users: {
@@ -178,6 +187,19 @@ export interface ScannedItemApi {
   source: string;
   operator: string | null;
   scanned_at: string;
+  qc_required?: boolean;
+  qc_status?: string;
+  qc_checked_by?: string;
+  qc_checked_at?: string;
+}
+
+export interface QualityRedListApi {
+  id: string;
+  article_code: string;
+  designation: string | null;
+  reason: string;
+  success_counter: number;
+  created_at: string;
 }
 
 export interface ArticleApi {

@@ -35,6 +35,12 @@ backups/
 # Generated reports
 session-report-*.md
 
+# Build artifacts
+*.zip
+
+# Backup directory
+(1)/
+
 # Docker images (tarballs)
 docker-images/
 

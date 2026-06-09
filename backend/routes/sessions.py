@@ -4,9 +4,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from uuid import UUID
 
+from datetime import datetime
 from database import get_db
-from models import Session as SessionModel, InvoiceItem, ScannedItem
-from schemas import SessionCreate, SessionUpdate, SessionOut, SessionListOut, SessionDetail, InvoiceItemOut, ScannedItemOut, InvoiceItemCreate, InvoiceItemUpdate, ScannedItemCreate
+from models import Session as SessionModel, InvoiceItem, ScannedItem, QualityRedList
+from schemas import SessionCreate, SessionUpdate, SessionOut, SessionListOut, SessionDetail, InvoiceItemOut, ScannedItemOut, InvoiceItemCreate, InvoiceItemUpdate, ScannedItemCreate, QcDecision
 from auth import get_current_user, require_right
 from models import User
 from routes.events import get_event_bus, EventBus
@@ -217,11 +218,49 @@ async def add_scan(session_id: UUID, data: ScannedItemCreate, db: AsyncSession =
         palette_id=data.palette_id,
         source=data.source,
         operator=data.operator,
+        qc_required=data.qc_required or False,
+        qc_status=data.qc_status,
     )
     db.add(scan)
     await db.commit()
     await db.refresh(scan)
     await bus.publish("session_scanned", {"session_id": str(session_id)})
+    return scan
+
+
+@router.put("/{session_id}/scans/{scan_id}/qc", response_model=ScannedItemOut)
+async def update_scan_qc(session_id: UUID, scan_id: UUID, data: QcDecision, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("manage_quality_red_list")), bus: EventBus = Depends(get_event_bus)):
+    result = await db.execute(
+        select(ScannedItem).where(ScannedItem.id == scan_id, ScannedItem.session_id == session_id)
+    )
+    scan = result.scalar_one_or_none()
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan non trouve")
+
+    scan.qc_status = data.qc_status
+    scan.qc_checked_by = data.qc_checked_by
+    scan.qc_checked_at = datetime.utcnow()
+
+    if data.qc_status == "approved":
+        red_list_result = await db.execute(
+            select(QualityRedList).where(QualityRedList.article_code == scan.code)
+        )
+        red_entry = red_list_result.scalar_one_or_none()
+        if red_entry:
+            red_entry.success_counter += 1
+            if red_entry.success_counter >= 3:
+                await db.delete(red_entry)
+    elif data.qc_status == "rejected":
+        red_list_result = await db.execute(
+            select(QualityRedList).where(QualityRedList.article_code == scan.code)
+        )
+        red_entry = red_list_result.scalar_one_or_none()
+        if red_entry:
+            red_entry.success_counter = 0
+
+    await db.commit()
+    await db.refresh(scan)
+    await bus.publish("sessions_changed", {"session_id": str(session_id)})
     return scan
 
 

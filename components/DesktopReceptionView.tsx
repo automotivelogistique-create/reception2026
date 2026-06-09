@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { ReconciliationStatus, ScannedItem, SessionMetadata, AppMode } from '../types';
 import { ReconciliationTable } from './ReconciliationTable';
 import { UnifiedSearchScan } from './UnifiedSearchScan';
@@ -27,14 +27,18 @@ interface DesktopReceptionViewProps {
   onOpenReliquatReport: () => void;
   onExitSession: () => void;
   onLogout: () => void;
+  onQcDecision?: (scanId: string, qcStatus: 'approved' | 'rejected') => void;
+  redList?: string[];
 }
 
 export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
   reconciliationData, filteredData, sessionMeta, recentActivity, appMode, uiConfig,
   isValidated, canEdit, user, hasRight, anomalyCount, filterEcartOnly, onToggleFilter,
   onScan, onEditItem, onValidate, onExport, onOpenReliquatReport, onExitSession, onLogout,
+  onQcDecision, redList, scannedItems,
 }) => {
   const recentDisplay = recentActivity.slice(0, 10);
+  const hasPendingQc = useMemo(() => scannedItems.some(s => s.requiresQC && s.qcStatus === 'pending'), [scannedItems]);
   const [selectedArticle, setSelectedArticle] = useState<ReconciliationStatus | null>(null);
   const [qtyInput, setQtyInput] = useState(1);
   const qtyInputRef = useRef<HTMLInputElement>(null);
@@ -219,14 +223,36 @@ export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
                   {recentDisplay.map((item) => (
                     <li key={item.id} className="p-3 hover:bg-slate-50 flex justify-between items-center text-sm">
                       <div className="overflow-hidden mr-2 flex-1">
-                        <span className="font-bold text-slate-800 block truncate max-w-[120px]">{item.code}</span>
+                        <div className="flex items-center gap-1">
+                          <span className="font-bold text-slate-800 block truncate max-w-[120px]">{item.code}</span>
+                          {item.requiresQC && item.qcStatus === 'pending' && (
+                            <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" title="QC en attente"></span>
+                          )}
+                          {item.qcStatus === 'approved' && (
+                            <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" title="QC Conforme"></span>
+                          )}
+                          {item.qcStatus === 'rejected' && (
+                            <span className="w-2 h-2 rounded-full bg-rose-400 shrink-0" title="QC Non-Conforme"></span>
+                          )}
+                        </div>
                         <span className="text-[10px] text-slate-400">
                           {item.operator} • {new Date(item.timestamp).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
                         </span>
                       </div>
-                      <span className={`text-sm font-bold flex-shrink-0 ${item.quantity > 0 ? 'text-indigo-600' : 'text-rose-600'}`}>
-                        {item.quantity > 0 ? '+' : ''}{item.quantity}
-                      </span>
+                      {item.requiresQC && item.qcStatus === 'pending' && onQcDecision ? (
+                        <div className="flex gap-1 shrink-0">
+                          <button onClick={(e) => { e.stopPropagation(); onQcDecision(item.id, 'approved'); }} className="p-1 bg-emerald-100 text-emerald-700 rounded hover:bg-emerald-200 transition-colors" title="Conforme">
+                            <CheckCheck size={12} />
+                          </button>
+                          <button onClick={(e) => { e.stopPropagation(); onQcDecision(item.id, 'rejected'); }} className="p-1 bg-rose-100 text-rose-700 rounded hover:bg-rose-200 transition-colors" title="Non-Conforme">
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ) : (
+                        <span className={`text-sm font-bold flex-shrink-0 ${item.quantity > 0 ? 'text-indigo-600' : 'text-rose-600'}`}>
+                          {item.quantity > 0 ? '+' : ''}{item.quantity}
+                        </span>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -255,8 +281,14 @@ export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
               )
             ) : hasRight('change_session_status') ? (
               <button onClick={onValidate}
-                className="w-full py-2.5 bg-indigo-600 text-white rounded-lg font-bold text-sm hover:bg-indigo-700 transition-colors flex items-center justify-center gap-2 shadow-sm">
-                <CheckCheck size={16} /> Clôturer la Réception
+                disabled={hasPendingQc}
+                className={`w-full py-2.5 rounded-lg font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-colors ${
+                  hasPendingQc
+                    ? 'bg-rose-500 text-white cursor-not-allowed opacity-80'
+                    : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                }`}>
+                {hasPendingQc ? <AlertTriangle size={16} /> : <CheckCheck size={16} />}
+                {hasPendingQc ? 'QC en attente' : 'Clôturer la Réception'}
               </button>
             ) : null}
           </div>

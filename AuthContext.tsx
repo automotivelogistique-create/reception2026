@@ -17,8 +17,8 @@ interface AuthContextType {
   setUsers: (users: UserConfig[]) => void;
   systemConfig: SystemConfig;
   setSystemConfig: (config: SystemConfig) => void;
-  generateReference: () => string;
-  generateDeliveryReference: () => string;
+  generateReference: () => Promise<string>;
+  generateDeliveryReference: () => Promise<string>;
   login: (username: string, password: string) => Promise<{ username: string; role: string }>;
   logout: () => void;
   isLoading: boolean;
@@ -176,25 +176,35 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setUserRole('Magasinier');
   };
 
-  const generateReference = () => {
-    const paddedCounter = String(systemConfig.receptionCounter).padStart(4, '0');
-    const ref = `${systemConfig.receptionPrefix}-${paddedCounter}`;
-    setSystemConfig(prev => ({
-        ...prev,
-        receptionCounter: prev.receptionCounter + 1
-    }));
+  const generateReference = async () => {
+    const current = systemConfigRef.current;
+    const paddedCounter = String(current.receptionCounter).padStart(4, '0');
+    const ref = `${current.receptionPrefix}-${paddedCounter}`;
+    const newConfig = { ...current, receptionCounter: current.receptionCounter + 1 };
+    setSystemConfig(newConfig);
+    localStorage.setItem('systemConfig', JSON.stringify(newConfig));
+    try {
+      await api.config.save({ system: newConfig });
+    } catch (err) {
+      console.error('Failed to persist reception counter:', err);
+    }
     return ref;
   };
 
-  const generateDeliveryReference = () => {
-    const prefix = systemConfig.deliveryPrefix || 'BL';
-    const counter = systemConfig.deliveryCounter || 1;
+  const generateDeliveryReference = async () => {
+    const current = systemConfigRef.current;
+    const prefix = current.deliveryPrefix || 'BL';
+    const counter = current.deliveryCounter || 1;
     const paddedCounter = String(counter).padStart(4, '0');
     const ref = `${prefix}-${paddedCounter}`;
-    setSystemConfig(prev => ({
-        ...prev,
-        deliveryCounter: (prev.deliveryCounter || 1) + 1
-    }));
+    const newConfig = { ...current, deliveryCounter: (current.deliveryCounter || 1) + 1 };
+    setSystemConfig(newConfig);
+    localStorage.setItem('systemConfig', JSON.stringify(newConfig));
+    try {
+      await api.config.save({ system: newConfig });
+    } catch (err) {
+      console.error('Failed to persist delivery counter:', err);
+    }
     return ref;
   };
 

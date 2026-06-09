@@ -149,7 +149,7 @@ export const CreateSessionModal: React.FC<Props & { canImport: boolean }> = ({ m
 
             let finalReference = reference;
             if (!isDelivery) {
-                const generated = generateReference();
+                const generated = await generateReference();
                 const paddedCounter = String(systemConfig.receptionCounter).padStart(4, '0');
                 const previewRef = `${systemConfig.receptionPrefix}-${paddedCounter}`;
                 if (reference === previewRef) {
@@ -158,7 +158,7 @@ export const CreateSessionModal: React.FC<Props & { canImport: boolean }> = ({ m
                     finalReference = reference;
                 }
             } else {
-                const generated = generateDeliveryReference();
+                const generated = await generateDeliveryReference();
                 const counter = systemConfig.deliveryCounter || 1;
                 const prefix = systemConfig.deliveryPrefix || 'BL';
                 const paddedCounter = String(counter).padStart(4, '0');

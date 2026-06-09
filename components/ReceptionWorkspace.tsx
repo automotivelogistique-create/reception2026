@@ -41,6 +41,8 @@ export interface ReceptionWorkspaceProps {
   onOpenReliquatReport: () => void;
   onExitSession: () => void;
   onLogout: () => void;
+  onQcDecision?: (scanId: string, qcStatus: 'approved' | 'rejected') => void;
+  redList?: string[];
 }
 
 export const ReceptionWorkspace: React.FC<ReceptionWorkspaceProps> = (props) => {

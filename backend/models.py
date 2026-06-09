@@ -138,8 +138,23 @@ class ScannedItem(Base):
     source = Column(SAEnum(ScanSourceEnum), default=ScanSourceEnum.SCAN)
     operator = Column(String(100))
     scanned_at = Column(DateTime, default=datetime.utcnow)
+    qc_required = Column(Boolean, default=False)
+    qc_status = Column(String(20), nullable=True)
+    qc_checked_by = Column(String(100), nullable=True)
+    qc_checked_at = Column(DateTime, nullable=True)
 
     session = relationship("Session", back_populates="scanned_items")
+
+
+class QualityRedList(Base):
+    __tablename__ = "quality_red_list"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    article_code = Column(String(100), unique=True, nullable=False, index=True)
+    designation = Column(String(255))
+    reason = Column(Text, nullable=False)
+    success_counter = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class SystemConfig(Base):

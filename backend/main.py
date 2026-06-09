@@ -13,9 +13,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from database import engine, async_session
 from models import Base
 from config import get_settings
-from sqlalchemy import select
+from sqlalchemy import select, text
 
-from routes import auth, sessions, articles, clients, suppliers, config, dashboard, reports, users, events
+from routes import auth, sessions, articles, clients, suppliers, config, dashboard, reports, users, events, quality
 from routes.events import EventBus
 
 
@@ -70,10 +70,13 @@ async def lifespan(app: FastAPI):
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text('ALTER TABLE scanned_items ADD COLUMN IF NOT EXISTS qc_required BOOLEAN DEFAULT FALSE'))
+        await conn.execute(text('ALTER TABLE scanned_items ADD COLUMN IF NOT EXISTS qc_status VARCHAR(20)'))
+        await conn.execute(text('ALTER TABLE scanned_items ADD COLUMN IF NOT EXISTS qc_checked_by VARCHAR(100)'))
+        await conn.execute(text('ALTER TABLE scanned_items ADD COLUMN IF NOT EXISTS qc_checked_at TIMESTAMP'))
         logger.info("Database initialized")
 
     async with async_session() as db:
-        from sqlalchemy import select
         from models import User
         from auth import get_password_hash
 
@@ -118,6 +121,7 @@ async def lifespan(app: FastAPI):
                 {"id": "verify_reliquat_magasin", "name": "Valider vérification magasin", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": True, "Portail": False}},
                 {"id": "export_reliquat_excel", "name": "Exporter rapport litige Excel", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
                 {"id": "finalize_reliquat_report", "name": "Finaliser / verrouiller rapport", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
+                {"id": "manage_quality_red_list", "name": "Gerer la liste rouge qualite", "roles": {"Administrateur": True, "Superviseur": True, "Magasinier": False, "Portail": False}},
             ]
             for r in default_rights:
                 db.add(RoleRight(feature_id=r["id"], feature_name=r["name"], roles=r["roles"]))
@@ -198,6 +202,7 @@ app.include_router(dashboard.router)
 app.include_router(reports.router)
 app.include_router(users.router)
 app.include_router(events.router)
+app.include_router(quality.router)
 
 
 @app.get("/api/health")
