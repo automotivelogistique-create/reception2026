@@ -97,6 +97,7 @@ export const api = {
   config: {
     get: () => request<Record<string, any>>('/api/config/'),
     save: (config: Record<string, any>) => request<Record<string, any>>('/api/config/', { method: 'PUT', body: JSON.stringify({ config }) }),
+    saveCounter: (config: Record<string, any>) => request<Record<string, any>>('/api/config/counter', { method: 'PUT', body: JSON.stringify({ config }) }),
     getRights: () => request<Array<{ id: string; name: string; roles: Record<string, boolean> }>>('/api/config/rights'),
     saveRights: (rights: Array<{ id: string; name: string; roles: Record<string, boolean> }>) =>
       request<Array<{ id: string; name: string; roles: Record<string, boolean> }>>('/api/config/rights', { method: 'PUT', body: JSON.stringify({ rights }) }),

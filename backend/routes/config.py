@@ -36,6 +36,21 @@ async def save_config(data: SystemConfigBulk, db: AsyncSession = Depends(get_db)
     return data.config
 
 
+@router.put("/counter", response_model=dict)
+async def update_counter(data: SystemConfigBulk, db: AsyncSession = Depends(get_db), user=Depends(get_current_user), bus: EventBus = Depends(get_event_bus)):
+    for key, value in data.config.items():
+        result = await db.execute(select(SystemConfig).where(SystemConfig.key == key))
+        existing = result.scalar_one_or_none()
+        if existing:
+            existing.value = value
+        else:
+            new_config = SystemConfig(key=key, value=value)
+            db.add(new_config)
+    await db.commit()
+    await bus.publish("config_changed")
+    return data.config
+
+
 @router.get("/rights", response_model=list[RightFeature])
 async def get_rights(db: AsyncSession = Depends(get_db), current_user=Depends(get_current_user)):
     result = await db.execute(select(RoleRight).order_by(RoleRight.feature_id))

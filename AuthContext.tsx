@@ -184,7 +184,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setSystemConfig(newConfig);
     localStorage.setItem('systemConfig', JSON.stringify(newConfig));
     try {
-      await api.config.save({ system: newConfig });
+      await api.config.saveCounter({ system: newConfig });
     } catch (err) {
       console.error('Failed to persist reception counter:', err);
     }
@@ -201,7 +201,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setSystemConfig(newConfig);
     localStorage.setItem('systemConfig', JSON.stringify(newConfig));
     try {
-      await api.config.save({ system: newConfig });
+      await api.config.saveCounter({ system: newConfig });
     } catch (err) {
       console.error('Failed to persist delivery counter:', err);
     }
