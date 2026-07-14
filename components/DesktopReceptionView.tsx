@@ -3,7 +3,9 @@ import { ReconciliationStatus, ScannedItem, SessionMetadata, AppMode, InvoiceIte
 import { ReconciliationTable } from './ReconciliationTable';
 import { UnifiedSearchScan } from './UnifiedSearchScan';
 
-import { Scan, CheckCheck, History, FileText, Clock, AlertTriangle, Home, Filter, X, Box, Check, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Scan, CheckCheck, History, FileText, Clock, AlertTriangle, Home, Filter, X, Box, Check, ShieldAlert, ShieldCheck, Shield, CheckCircle, XCircle, AlertCircle, Clock as ClockIcon, Search } from 'lucide-react';
+
+const qcStatusOrder = { pending: 0, rejected: 1, none: 2, approved: 3 } as const;
 
 interface DesktopReceptionViewProps {
   reconciliationData: ReconciliationStatus[];
@@ -55,6 +57,37 @@ export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
     (s.requiresQC || redList.includes(s.code.toUpperCase())) && 
     s.qcStatus === 'rejected' && (s.nonConformingQuantity ?? 0) > 0
   ), [scannedItems, redList]);
+
+  // Articles à contrôler : croisement invoiceItems + redList
+  const itemsToControl = useMemo(() => {
+    const redSet = new Set(redList.map(c => c.toUpperCase()));
+    return invoiceItems
+      .filter(item => redSet.has(item.code.toUpperCase()))
+      .map(item => {
+        const scans = scannedItems.filter(s => s.code.toUpperCase() === item.code.toUpperCase());
+        const hasQcPending = scans.some(s => s.qcStatus === 'pending');
+        const hasQcApproved = scans.some(s => s.qcStatus === 'approved' && (s.conformingQuantity ?? 0) > 0);
+        const hasQcRejected = scans.some(s => s.qcStatus === 'rejected' && (s.nonConformingQuantity ?? 0) > 0);
+        const totalScanned = scans.reduce((sum, s) => sum + s.quantity, 0);
+        
+        let qcStatus: 'pending' | 'approved' | 'rejected' | 'none' = 'none';
+        if (hasQcPending) qcStatus = 'pending';
+        else if (hasQcRejected) qcStatus = 'rejected';
+        else if (hasQcApproved) qcStatus = 'approved';
+        
+        return {
+          item,
+          totalScanned,
+          qcStatus,
+          scans,
+        };
+      })
+      .sort((a, b) => {
+        // Trier:qcStatusOrder = { pending: 0, rejected: 1, none: 2, approved: 3 };
+        return (qcStatusOrder[a.qcStatus] - qcStatusOrder[b.qcStatus]);
+      });
+  }, [invoiceItems, redList, scannedItems]);
+
   const [selectedArticle, setSelectedArticle] = useState<ReconciliationStatus | null>(null);
   const [qtyInput, setQtyInput] = useState(1);
   const qtyInputRef = useRef<HTMLInputElement>(null);
@@ -277,6 +310,71 @@ export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
 
         {/* Right: History + Finalization (col-span-1) */}
         <div className="lg:col-span-1 flex flex-col gap-4">
+          {/* Articles à Contrôler Panel */}
+          <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
+            <div className="p-3 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Shield size={14} className="text-rose-600" />
+                <h3 className="font-semibold text-slate-700 text-sm">Articles à Contrôler</h3>
+                <span className="text-xs font-bold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded-full">{itemsToControl.length}</span>
+              </div>
+            </div>
+            <div className="overflow-auto max-h-[200px] custom-scrollbar">
+              {itemsToControl.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-400">
+                  <ShieldCheck size={24} className="mx-auto mb-2 opacity-30" />
+                  Aucun article à contrôler
+                </div>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {itemsToControl.map((ctrl, idx) => (
+                    <li key={idx} className="p-3 hover:bg-slate-50 flex justify-between items-center text-sm">
+                      <div className="overflow-hidden mr-2 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-slate-800 block truncate max-w-[120px]">{ctrl.item.code}</span>
+                          <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                            ctrl.qcStatus === 'pending' ? 'bg-amber-100 text-amber-700' :
+                            ctrl.qcStatus === 'rejected' ? 'bg-rose-100 text-rose-700' :
+                            ctrl.qcStatus === 'approved' ? 'bg-emerald-100 text-emerald-700' :
+                            'bg-slate-100 text-slate-600'
+                          }`}>
+                            {ctrl.qcStatus === 'pending' ? 'EN ATTENTE' : 
+                             ctrl.qcStatus === 'rejected' ? 'NON CONFORME' : 
+                             ctrl.qcStatus === 'approved' ? 'APPROUVÉ' : 'À FAIRE'}
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-slate-400 truncate">{ctrl.item.designation}</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-mono text-slate-500 bg-slate-50 px-2 py-0.5 rounded">
+                          {ctrl.totalScanned}/{ctrl.item.expectedQuantity}
+                        </span>
+                        {ctrl.qcStatus === 'pending' && onQcDecision && (
+                          <div className="flex gap-1">
+                            <button 
+                              onClick={(e) => { e.stopPropagation(); onQcDecision(ctrl.scans[0]?.id || '', 'approved'); }} 
+                              className="p-1 bg-emerald-100 text-emerald-700 rounded hover:bg-emerald-200 transition-colors" 
+                              title="Valider conforme"
+                            >
+                              <CheckCheck size={10} />
+                            </button>
+                            <button 
+                              onClick={(e) => { e.stopPropagation(); onQcDecision(ctrl.scans[0]?.id || '', 'rejected'); }} 
+                              className="p-1 bg-rose-100 text-rose-700 rounded hover:bg-rose-200 transition-colors" 
+                              title="Non conforme"
+                            >
+                              <X size={10} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
             <div className="p-3 border-b border-slate-100 bg-slate-50 flex items-center gap-2">
               <History size={14} className="text-slate-500" />
