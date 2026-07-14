@@ -1,0 +1,6 @@
+# PostgreSQL Backup Cron Job
+# Runs daily at 2:00 AM
+0 2 * * * /bin/bash /app/backup.sh >> /var/log/backup.log 2>&1
+
+# Runs weekly full backup on Sunday at 3:00 AM
+0 3 * * 0 /bin/bash /app/backup.sh --full >> /var/log/backup.log 2>&1

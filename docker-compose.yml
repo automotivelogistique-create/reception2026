@@ -1,0 +1,107 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: logistique-db
+    environment:
+      POSTGRES_USER: logistique
+      POSTGRES_PASSWORD: logistique_pass
+      POSTGRES_DB: logistique_db
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U logistique -d logistique_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      receptionnet:
+        ipv4_address: 172.22.0.5
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 1G
+
+  backend:
+    build: ./backend
+    container_name: logistique-api
+    image: logistique/backend:latest
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://logistique:logistique_pass@172.22.0.5:5432/logistique_db
+      - JWT_SECRET=super-secret-jwt-key-change-in-production
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      receptionnet:
+        ipv4_address: 172.22.0.10
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  nginx:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: logistique-nginx
+    image: logistique/nginx:latest
+    ports:
+      - "8080:80"
+      - "80:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      receptionnet:
+        ipv4_address: 172.22.0.20
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 128M
+
+  backup:
+    image: postgres:16-alpine
+    container_name: logistique-backup
+    environment:
+      - PGPASSWORD=logistique_pass
+    volumes:
+      - ./backups:/backups
+      - ./backup.sh:/backup.sh:ro
+    depends_on:
+      - postgres
+    restart: "no"
+    networks:
+      - receptionnet
+    command: >
+      sh -c "
+        mkdir -p /backups &&
+        pg_dump -h postgres -U logistique logistique_db | gzip > /backups/logistique_db_$$(date +%Y%m%d_%H%M%S).sql.gz &&
+        find /backups -name '*.sql.gz' -mtime +7 -delete &&
+        echo 'Backup completed successfully'
+      "
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
+volumes:
+  pgdata:
+
+networks:
+  receptionnet:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.22.0.0/16

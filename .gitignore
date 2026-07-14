@@ -1,0 +1,56 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Android / Capacitor
+android/
+*.apk
+*.aab
+
+# Backups
+backups/
+*.sql.gz
+
+# Generated reports
+session-report-*.md
+
+# Build artifacts
+*.zip
+
+# Backup directory
+(1)/
+
+# Docker images (tarballs)
+docker-images/
+
+# Opencode agent config
+.opencode/
+
+# Python
+**/venv/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.db
+**/.env

@@ -1,0 +1,51 @@
+# Dependencies
+node_modules
+npm-debug.log*
+
+# Build output
+dist-ssr
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Git
+.git
+.gitignore
+
+# IDE
+.vscode
+.idea
+*.sw?
+
+# Docker
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# Documentation
+*.md
+LICENSE
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Python backend (not needed for frontend build)
+backend/
+
+# Heavy build artifacts
+docker-images/
+global-ops/
+backups/
+
+# Scripts
+deploy.sh
+backup.sh
+backup-cron.txt
+
+# Test reports
+RAPPORT_TEST_DOCKER.md
+TEST_ELIGIBILITE_DOCKER.md
+SESSION_*.md

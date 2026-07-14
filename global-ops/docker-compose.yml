@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: globalops-db
+    environment:
+      POSTGRES_USER: globalops
+      POSTGRES_PASSWORD: globalops_pass
+      POSTGRES_DB: globalops_db
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U globalops -d globalops_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+
+  backend:
+    build: ./backend
+    container_name: globalops-api
+    image: globalops/backend:latest
+    environment:
+      - DATABASE_URL=postgresql://globalops:globalops_pass@postgres:5432/globalops_db
+      - JWT_SECRET=global-ops-jwt-secret-prod
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+
+  nginx:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: globalops-nginx
+    image: globalops/nginx:latest
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 128M
+
+volumes:
+  pgdata:
