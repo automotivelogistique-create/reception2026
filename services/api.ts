@@ -60,9 +60,9 @@ export const api = {
     update: (id: string, data: { status?: string; palette_count?: number }) =>
       request<SessionApi>(`/api/sessions/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (id: string) => request<void>(`/api/sessions/${id}`, { method: 'DELETE' }),
-    addScan: (sessionId: string, data: { code: string; quantity: number; order_number?: string; designation?: string; location?: string; palette_id?: string; source?: string; operator?: string; qc_required?: boolean; qc_status?: string }) =>
+    addScan: (sessionId: string, data: { code: string; quantity: number; order_number?: string; designation?: string; location?: string; palette_id?: string; source?: string; operator?: string; qc_required?: boolean; qc_status?: string; conforming_quantity?: number; non_conforming_quantity?: number; qc_procedure?: any; qc_released?: boolean; qc_checked_by?: string }) =>
       request<ScannedItemApi>(`/api/sessions/${sessionId}/scans`, { method: 'POST', body: JSON.stringify(data) }),
-    updateScanQc: (sessionId: string, scanId: string, data: { qc_status: string; qc_checked_by: string; non_conformity_type?: string; decision_type?: string; rejected_quantity?: number }) =>
+    updateScanQc: (sessionId: string, scanId: string, data: { qc_status: string; qc_checked_by: string; non_conformity_type?: string; decision_type?: string; rejected_quantity?: number; conforming_quantity?: number; non_conforming_quantity?: number; qc_procedure?: any; qc_release?: boolean }) =>
       request<ScannedItemApi>(`/api/sessions/${sessionId}/scans/${scanId}/qc`, { method: 'PUT', body: JSON.stringify(data) }),
     updateItemExpected: (sessionId: string, data: { code: string; order_number?: string; expected_qty: number }) =>
       request<InvoiceItemApi>(`/api/sessions/${sessionId}/items`, { method: 'PUT', body: JSON.stringify(data) }),
@@ -198,6 +198,10 @@ export interface ScannedItemApi {
   // Nouveaux champs pour le contrôle qualité détaillé
   conforming_quantity?: number;  // Quantité conforme validée par contrôleur qualité
   non_conforming_quantity?: number;  // Quantité non-conforme détaillée
+  qc_procedure?: any;
+  qc_released?: boolean;
+  qc_released_at?: string;
+  qc_released_by?: string;
 }
 
 export interface QualityRedListApi {

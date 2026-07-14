@@ -304,6 +304,8 @@ export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
               onRowClick={(row) => canEdit && onEditItem(row)}
               onEdit={(row) => canEdit && onEditItem(row)}
               readOnly={!canEdit}
+              redList={redList}
+              scannedItems={scannedItems}
             />
           </div>
         </div>

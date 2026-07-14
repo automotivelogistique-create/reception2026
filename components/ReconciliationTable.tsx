@@ -1,15 +1,17 @@
 import React from 'react';
-import { ReconciliationStatus } from '../types';
-import { CheckCircle, AlertCircle, XCircle, Clock, MapPin, Box } from 'lucide-react';
+import { ReconciliationStatus, ScannedItem } from '../types';
+import { CheckCircle, AlertCircle, XCircle, Clock, MapPin, Box, ShieldAlert } from 'lucide-react';
 
 interface Props {
   data: ReconciliationStatus[];
   onRowClick?: (item: ReconciliationStatus) => void;
   onEdit?: (item: ReconciliationStatus) => void;
   readOnly?: boolean;
+  redList?: string[];
+  scannedItems?: ScannedItem[];
 }
 
-export const ReconciliationTable: React.FC<Props> = ({ data, onRowClick }) => {
+export const ReconciliationTable: React.FC<Props> = ({ data, onRowClick, redList, scannedItems }) => {
   return (
     <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-full">
       <div className="p-4 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
@@ -32,12 +34,13 @@ export const ReconciliationTable: React.FC<Props> = ({ data, onRowClick }) => {
               <th className="px-4 py-3 font-medium text-right bg-slate-100/50">QTÉ ATTENDUE</th>
               <th className="px-4 py-3 font-medium text-right">QTÉ REÇUE</th>
               <th className="px-4 py-3 font-medium text-right">ÉCART</th>
+              <th className="px-4 py-3 font-medium text-center w-32">QC BLOCK</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {data.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
+                  <td colSpan={9} className="px-6 py-12 text-center text-slate-400">
                   <div className="flex flex-col items-center gap-2">
                     <Box size={32} className="opacity-20" />
                     <p>Aucune donnée de facturation importée.</p>
@@ -109,6 +112,19 @@ export const ReconciliationTable: React.FC<Props> = ({ data, onRowClick }) => {
                   </td>
                   <td className={`px-4 py-3 text-right font-bold font-mono ${row.diff < 0 ? 'text-rose-600' : row.diff > 0 ? 'text-emerald-600' : 'text-slate-300'}`}>
                     {row.diff > 0 ? `+${row.diff}` : row.diff}
+                  </td>
+                  {/* QC Block Warning Column */}
+                  <td className="px-4 py-3">
+                    {(redList && redList.includes(row.item.code.toUpperCase()) && !scannedItems?.some(s => 
+                      s.code.toUpperCase() === row.item.code.toUpperCase() && s.qcStatus === 'approved' && (s.conformingQuantity ?? 0) > 0
+                    )) && (
+                      <div className="flex items-center justify-center">
+                        <div className="flex items-center gap-1 p-1.5 bg-rose-50 border border-rose-200 rounded-lg">
+                          <ShieldAlert size={12} className="text-rose-600" />
+                          <span className="text-[10px] font-bold text-rose-800">QC Requis</span>
+                        </div>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))

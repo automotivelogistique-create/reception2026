@@ -14,7 +14,7 @@ import { QualityReceptionPanel } from './components/QualityReceptionPanel';
 import { RedListInlinePanel } from './components/RedListInlinePanel';
 import { ReceptionWorkspace } from './components/ReceptionWorkspace';
 import { useMediaQuery } from './hooks/useMediaQuery';
-import { InvoiceItem, ScannedItem, ReconciliationStatus, Tab, SessionMetadata, AppMode, Article, Client, Supplier, Role, ReliquatLineDecision } from './types';
+import { InvoiceItem, ScannedItem, ReconciliationStatus, Tab, SessionMetadata, AppMode, Article, Client, Supplier, Role, ReliquatLineDecision, QcProcedure } from './types';
 import { generateDiscrepancyReport } from './services/reportGenerator';
 import { api, setAuthToken, clearAuthToken, getAuthToken, SessionApi, SessionDetailApi, InvoiceItemApi, ScannedItemApi, CreateSessionPayload } from './services/api';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
@@ -735,7 +735,11 @@ export default function App() {
     }).catch(err => console.error('[App] Red list fetch error:', err));
   }, []);
 
-  const handleQcDecision = useCallback(async (scanId: string, qcStatus: 'approved' | 'rejected', details?: { nonConformityType?: string; decisionType?: string; rejectedQuantity?: number }) => {
+  const handleQcDecision = useCallback(async (scanId: string, qcStatus: 'approved' | 'rejected', details?: {
+    nonConformityType?: string; decisionType?: string; rejectedQuantity?: number;
+    conformingQuantity?: number; nonConformingQuantity?: number;
+    qcProcedure?: QcProcedure; qcRelease?: boolean;
+  }) => {
     setScannedItems(prev => prev.map(s => s.id === scanId ? {
       ...s,
       qcStatus,
@@ -744,6 +748,10 @@ export default function App() {
       nonConformityType: details?.nonConformityType || s.nonConformityType,
       decisionType: details?.decisionType || s.decisionType,
       rejectedQuantity: details?.rejectedQuantity || s.rejectedQuantity,
+      conformingQuantity: details?.conformingQuantity ?? s.conformingQuantity,
+      nonConformingQuantity: details?.nonConformingQuantity ?? s.nonConformingQuantity,
+      qcProcedure: details?.qcProcedure || s.qcProcedure,
+      qcReleased: details?.qcRelease ? true : s.qcReleased,
     } : s));
 
     if (sessionMeta) {
@@ -754,6 +762,10 @@ export default function App() {
           non_conformity_type: details?.nonConformityType,
           decision_type: details?.decisionType,
           rejected_quantity: details?.rejectedQuantity,
+          conforming_quantity: details?.conformingQuantity,
+          non_conforming_quantity: details?.nonConformingQuantity,
+          qc_procedure: details?.qcProcedure,
+          qc_release: details?.qcRelease || false,
         });
         try {
           const list = await api.quality.listRedList();
@@ -787,22 +799,87 @@ export default function App() {
     const snapshot = [...scannedItems];
     setScannedItems(prev => [newItem, ...prev]);
 
-    enqueue({
-      id: `qcscan-${sessionMeta.id}-${code}-${Date.now()}`,
-      execute: () => api.sessions.addScan(sessionMeta.id, {
-        code,
-        quantity: qty,
-        order_number: refItem?.orderNumber,
-        designation: refItem?.designation,
-        location: refItem?.location,
-        palette_id: 'QC_MANUAL',
-        source: 'QC_MANUAL',
-      }),
-      rollback: (s: ScannedItem[]) => setScannedItems(s),
-    });
+      enqueue({
+        id: `qcscan-${sessionMeta.id}-${code}-${Date.now()}`,
+        execute: () => api.sessions.addScan(sessionMeta.id, {
+          code,
+          quantity: qty,
+          order_number: refItem?.orderNumber,
+          designation: refItem?.designation,
+          location: refItem?.location,
+          palette_id: 'QC_MANUAL',
+          source: 'QC_MANUAL',
+        }),
+        snapshot,
+        rollback: (s: ScannedItem[]) => setScannedItems(s),
+      });
   }, [sessionMeta, user, invoiceItems, scannedItems]);
 
-  const handleUpdateQuantity = async (newTotalQty: number) => {
+  const handleRemoveScan = useCallback((scanId: string) => {
+    setScannedItems(prev => prev.filter(s => s.id !== scanId));
+  }, []);
+
+  const handleQcReception = useCallback((code: string, orderNumber: string | undefined, qty: number, qcData?: { status: 'approved' | 'rejected'; conformingQuantity: number; nonConformingQuantity: number; procedure: QcProcedure }) => {
+    if (!sessionMeta) return;
+    const refItem = invoiceItems.find(i => i.code.toUpperCase() === code.toUpperCase());
+
+    const correctionItem: ScannedItem = {
+      id: Date.now().toString(),
+      code,
+      designation: refItem?.designation,
+      quantity: qty,
+      location: refItem?.location || '',
+      paletteId: 'CORRECTION',
+      orderNumber,
+      timestamp: new Date(),
+      source: 'CORRECTION',
+      operator: user || 'Admin',
+      ...(qcData ? {
+        requiresQC: true,
+        qcStatus: qcData.status,
+        qcCheckedBy: user || 'Unknown',
+        qcCheckedAt: new Date().toISOString(),
+        conformingQuantity: qcData.conformingQuantity,
+        nonConformingQuantity: qcData.nonConformingQuantity,
+        qcProcedure: qcData.procedure,
+        qcReleased: true,
+        qcReleasedAt: new Date().toISOString(),
+        qcReleasedBy: user || 'Unknown',
+      } : {}),
+    };
+
+    const snapshot = [...scannedItems];
+    setScannedItems(prev => [correctionItem, ...prev]);
+
+    if (sessionMeta) {
+      enqueue({
+        id: `reception-${sessionMeta.id}-${code}-${Date.now()}`,
+        execute: () => api.sessions.addScan(sessionMeta.id, {
+          code,
+          quantity: qty,
+          order_number: orderNumber,
+          designation: refItem?.designation,
+          location: refItem?.location,
+          palette_id: 'CORRECTION',
+          source: 'CORRECTION',
+          operator: user || 'Admin',
+          ...(qcData ? {
+            qc_required: true,
+            qc_status: qcData.status,
+            qc_checked_by: user || 'Unknown',
+            conforming_quantity: qcData.conformingQuantity,
+            non_conforming_quantity: qcData.nonConformingQuantity,
+            qc_procedure: qcData.procedure,
+            qc_released: true,
+          } : {}),
+        }),
+        snapshot,
+        rollback: (s: ScannedItem[]) => setScannedItems(s),
+      });
+    }
+  }, [sessionMeta, user, invoiceItems, scannedItems]);
+
+  const handleUpdateQuantity = async (newTotalQty: number, qcData?: { status: 'approved' | 'rejected'; conformingQuantity: number; nonConformingQuantity: number; procedure: QcProcedure }) => {
     if (!editingItem) return;
     const item = { ...editingItem.item };
     const currentQty = editingItem.scannedQuantity;
@@ -820,7 +897,19 @@ export default function App() {
         orderNumber: item.orderNumber,
         timestamp: new Date(),
         source: 'CORRECTION',
-        operator: user || 'Admin'
+        operator: user || 'Admin',
+        ...(qcData ? {
+          requiresQC: true,
+          qcStatus: qcData.status,
+          qcCheckedBy: user || 'Unknown',
+          qcCheckedAt: new Date().toISOString(),
+          conformingQuantity: qcData.conformingQuantity,
+          nonConformingQuantity: qcData.nonConformingQuantity,
+          qcProcedure: qcData.procedure,
+          qcReleased: true,
+          qcReleasedAt: new Date().toISOString(),
+          qcReleasedBy: user || 'Unknown',
+        } : {}),
     };
 
     const snapshot = [...scannedItems];
@@ -839,6 +928,15 @@ export default function App() {
           palette_id: 'CORRECTION',
           source: 'CORRECTION',
           operator: user || 'Admin',
+          ...(qcData ? {
+            qc_required: true,
+            qc_status: qcData.status,
+            qc_checked_by: user || 'Unknown',
+            conforming_quantity: qcData.conformingQuantity,
+            non_conforming_quantity: qcData.nonConformingQuantity,
+            qc_procedure: qcData.procedure,
+            qc_released: true,
+          } : {}),
         }),
         snapshot,
         rollback: (s: ScannedItem[]) => setScannedItems(s),
@@ -1308,7 +1406,18 @@ export default function App() {
               user={user || ''}
               hasRight={hasRight}
               onScan={handleScan}
-              onEditItem={(item) => canEdit && setEditingItem(item)}
+              onEditItem={(item) => {
+                if (!canEdit) return;
+                const code = item.item.code.toUpperCase();
+                const isQcBlocked = redList.includes(code) && !scannedItems.some(s =>
+                  s.code.toUpperCase() === code && s.qcStatus === 'approved' && (s.conformingQuantity ?? 0) > 0
+                );
+                if (isQcBlocked) {
+                  setActiveTab(Tab.QUALITY);
+                } else {
+                  setEditingItem(item);
+                }
+              }}
               onSaveExpected={handleSaveExpected}
               onSaveScannedDirect={handleSaveScannedDirect}
               onValidate={handleValidation}
@@ -1335,6 +1444,8 @@ export default function App() {
                 onQcDecision={handleQcDecision}
                 onAddQcScan={handleAddQcScan}
                 onBack={() => setActiveTab(Tab.RECEIPT)}
+                onRemoveScan={handleRemoveScan}
+                onReceptionSave={handleQcReception}
               />
             </div>
           )}

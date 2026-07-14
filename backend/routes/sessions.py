@@ -220,6 +220,11 @@ async def add_scan(session_id: UUID, data: ScannedItemCreate, db: AsyncSession =
         operator=data.operator,
         qc_required=data.qc_required or False,
         qc_status=data.qc_status,
+        conforming_quantity=data.conforming_quantity,
+        non_conforming_quantity=data.non_conforming_quantity,
+        qc_procedure=data.qc_procedure,
+        qc_released=data.qc_released or False,
+        qc_checked_by=data.qc_checked_by,
     )
     db.add(scan)
     await db.commit()
@@ -246,6 +251,13 @@ async def update_scan_qc(session_id: UUID, scan_id: UUID, data: QcDecision, db: 
     # Nouveaux champs pour le contrôle qualité détaillé
     scan.conforming_quantity = data.conforming_quantity
     scan.non_conforming_quantity = data.non_conforming_quantity
+    scan.qc_procedure = data.qc_procedure
+
+    # Libération automatique si demandée et approuvée
+    if data.qc_release and data.qc_status == "approved":
+        scan.qc_released = True
+        scan.qc_released_at = datetime.utcnow()
+        scan.qc_released_by = data.qc_checked_by
 
     if data.qc_status == "approved":
         # Si approuvé, la quantité conforme = quantité scannée (sauf si spécifié autrement)

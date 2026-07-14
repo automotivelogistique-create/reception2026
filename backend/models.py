@@ -29,6 +29,7 @@ class SessionStatusEnum(str, enum.Enum):
 
 class ScanSourceEnum(str, enum.Enum):
     SCAN = "SCAN"
+    QC_MANUAL = "QC_MANUAL"
     MANUAL = "MANUAL"
     CORRECTION = "CORRECTION"
 
@@ -148,6 +149,10 @@ class ScannedItem(Base):
     # Nouveaux champs pour le contrôle qualité détaillé
     conforming_quantity = Column(Float, nullable=True)  # Quantité conforme validée par contrôleur qualité
     non_conforming_quantity = Column(Float, nullable=True)  # Quantité non-conforme détaillée
+    qc_procedure = Column(JSONB, nullable=True)  # Procédure de contrôle qualité (liste de vérifications, statuts)
+    qc_released = Column(Boolean, default=False)  # True si libéré après validation QC
+    qc_released_at = Column(DateTime, nullable=True)
+    qc_released_by = Column(String(100), nullable=True)
 
     session = relationship("Session", back_populates="scanned_items")
 

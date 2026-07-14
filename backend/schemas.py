@@ -140,9 +140,11 @@ class ScannedItemCreate(BaseModel):
     operator: Optional[str] = None
     qc_required: Optional[bool] = None
     qc_status: Optional[str] = None
-    # Nouveaux champs pour le contrôle qualité détaillé
     conforming_quantity: Optional[float] = None
     non_conforming_quantity: Optional[float] = None
+    qc_procedure: Optional[dict] = None
+    qc_released: Optional[bool] = None
+    qc_checked_by: Optional[str] = None
 
 
 class ScannedItemOut(BaseModel):
@@ -167,6 +169,10 @@ class ScannedItemOut(BaseModel):
     # Nouveaux champs pour le contrôle qualité détaillé
     conforming_quantity: Optional[float] = None
     non_conforming_quantity: Optional[float] = None
+    qc_procedure: Optional[dict] = None
+    qc_released: Optional[bool] = False
+    qc_released_at: Optional[datetime] = None
+    qc_released_by: Optional[str] = None
 
     model_config = {"from_attributes": True}
 
@@ -304,6 +310,8 @@ class QcDecision(BaseModel):
     # Nouveaux champs pour le contrôle qualité détaillé
     conforming_quantity: Optional[float] = None  # Quantité conforme validée par contrôleur qualité
     non_conforming_quantity: Optional[float] = None  # Quantité non-conforme détaillée
+    qc_procedure: Optional[dict] = None  # Procédure QC complète (liste de vérifications)
+    qc_release: Optional[bool] = False  # Demande de libération après validation
 
 
 # --- Report ---

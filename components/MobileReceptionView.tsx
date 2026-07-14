@@ -560,6 +560,20 @@ export const MobileReceptionView: React.FC<MobileReceptionViewProps> = ({
                       Emplacement: {row.item.location}
                     </p>
                   )}
+                  {/* QC Block Warning on card */}
+                  {(redList && redList.includes(row.item.code.toUpperCase()) && !scannedItems.some(s => 
+                    s.code.toUpperCase() === row.item.code.toUpperCase() && s.qcStatus === 'approved' && (s.conformingQuantity ?? 0) > 0
+                  )) && (
+                    <div className="mt-2 p-2 bg-rose-50 border border-rose-200 rounded-lg flex items-start gap-1.5">
+                      <ShieldAlert size={12} className="text-rose-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-[10px] font-bold text-rose-800">Contrôle Qualité Requis</p>
+                        <p className="text-[9px] text-rose-700 mt-0.5">
+                          Article sur la <strong>Liste Rouge</strong>. La réception quantitative est bloquée. Validez le contrôle qualité (onglet Qualité).
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })

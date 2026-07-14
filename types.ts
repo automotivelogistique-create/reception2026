@@ -16,7 +16,7 @@ export interface ScannedItem {
   paletteId: string; // Palier / Palette en cours
   orderNumber?: string; // Parsed from barcode (Code;Order;Qty)
   timestamp: Date;
-  source: 'SCAN' | 'MANUAL' | 'CORRECTION';
+  source: 'SCAN' | 'MANUAL' | 'CORRECTION' | 'QC_MANUAL';
   operator: string;
   requiresQC?: boolean;
   qcStatus?: 'pending' | 'approved' | 'rejected';
@@ -28,6 +28,29 @@ export interface ScannedItem {
   // Nouveaux champs pour le contrôle qualité détaillé
   conformingQuantity?: number;  // Quantité conforme validée par contrôleur qualité
   nonConformingQuantity?: number;  // Quantité non-conforme détaillée
+  // Procédure de contrôle qualité intégrée
+  qcProcedure?: QcProcedure;
+  qcReleased?: boolean;
+  qcReleasedAt?: string;
+  qcReleasedBy?: string;
+}
+
+// Procédure de contrôle qualité
+export interface QcProcedure {
+  checks: QcProcedureCheck[];
+  startedAt?: string;
+  completedAt?: string;
+  remarks?: string;
+}
+
+export interface QcProcedureCheck {
+  id: string;
+  label: string;
+  category: 'VISUAL' | 'DIMENSIONAL' | 'DOCUMENT' | 'PACKAGING' | 'FIFO' | 'OTHER';
+  status: 'pass' | 'fail' | 'pending';
+  remarks?: string;
+  verifiedAt?: string;
+  verifiedBy?: string;
 }
 
 export interface QualityRedListEntry {
