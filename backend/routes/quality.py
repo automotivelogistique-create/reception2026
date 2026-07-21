@@ -5,7 +5,7 @@ from uuid import UUID
 
 from database import get_db
 from models import QualityRedList
-from schemas import QualityRedListCreate, QualityRedListOut
+from schemas import QualityRedListCreate, QualityRedListOut, QualityRedListUpdateCriteria
 from auth import get_current_user, require_right
 
 router = APIRouter(prefix="/api/quality", tags=["quality"])
@@ -27,8 +27,45 @@ async def add_to_red_list(data: QualityRedListCreate, db: AsyncSession = Depends
         article_code=data.article_code,
         designation=data.designation,
         reason=data.reason,
+        criteria=data.criteria,
     )
     db.add(entry)
+    await db.commit()
+    await db.refresh(entry)
+    return entry
+
+
+@router.put("/red-list/{entry_id}/criteria", response_model=QualityRedListOut)
+async def update_red_list_criteria(entry_id: UUID, data: QualityRedListUpdateCriteria, db: AsyncSession = Depends(get_db), user=Depends(require_right("manage_quality_red_list"))):
+    result = await db.execute(select(QualityRedList).where(QualityRedList.id == entry_id))
+    entry = result.scalar_one_or_none()
+    if not entry:
+        raise HTTPException(status_code=404, detail="Entree non trouvee")
+    entry.criteria = data.criteria
+    await db.commit()
+    await db.refresh(entry)
+    return entry
+
+
+@router.put("/red-list/{entry_id}/close", response_model=QualityRedListOut)
+async def close_red_list_entry(entry_id: UUID, db: AsyncSession = Depends(get_db), user=Depends(require_right("manage_quality_red_list"))):
+    result = await db.execute(select(QualityRedList).where(QualityRedList.id == entry_id))
+    entry = result.scalar_one_or_none()
+    if not entry:
+        raise HTTPException(status_code=404, detail="Entree non trouvee")
+    entry.status = "CLOSED"
+    await db.commit()
+    await db.refresh(entry)
+    return entry
+
+
+@router.put("/red-list/{entry_id}/reset-counter", response_model=QualityRedListOut)
+async def reset_red_list_counter(entry_id: UUID, db: AsyncSession = Depends(get_db), user=Depends(require_right("manage_quality_red_list"))):
+    result = await db.execute(select(QualityRedList).where(QualityRedList.id == entry_id))
+    entry = result.scalar_one_or_none()
+    if not entry:
+        raise HTTPException(status_code=404, detail="Entree non trouvee")
+    entry.success_counter = 0
     await db.commit()
     await db.refresh(entry)
     return entry

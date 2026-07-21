@@ -113,9 +113,15 @@ export const api = {
 
   quality: {
     listRedList: () => request<Array<QualityRedListApi>>('/api/quality/red-list'),
-    addToRedList: (data: { article_code: string; designation?: string; reason: string }) =>
+    addToRedList: (data: { article_code: string; designation?: string; reason: string; criteria?: any[] }) =>
       request<QualityRedListApi>('/api/quality/red-list', { method: 'POST', body: JSON.stringify(data) }),
     removeFromRedList: (entryId: string) => request<void>(`/api/quality/red-list/${entryId}`, { method: 'DELETE' }),
+    updateCriteria: (entryId: string, criteria: any[]) =>
+      request<QualityRedListApi>(`/api/quality/red-list/${entryId}/criteria`, { method: 'PUT', body: JSON.stringify({ criteria }) }),
+    closeRedList: (entryId: string) =>
+      request<QualityRedListApi>(`/api/quality/red-list/${entryId}/close`, { method: 'PUT' }),
+    resetCounter: (entryId: string) =>
+      request<QualityRedListApi>(`/api/quality/red-list/${entryId}/reset-counter`, { method: 'PUT' }),
   },
 
   users: {
@@ -210,6 +216,8 @@ export interface QualityRedListApi {
   designation: string | null;
   reason: string;
   success_counter: number;
+  criteria: any[] | null;
+  status: string;
   created_at: string;
 }
 

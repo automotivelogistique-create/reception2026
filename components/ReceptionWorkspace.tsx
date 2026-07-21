@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { ReconciliationStatus, ScannedItem, SessionMetadata, AppMode } from '../types';
+import { ReconciliationStatus, ScannedItem, SessionMetadata, AppMode, QualityRedListEntry } from '../types';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { DesktopReceptionView } from './DesktopReceptionView';
 import { MobileReceptionView } from './MobileReceptionView';
@@ -40,12 +40,14 @@ export interface ReceptionWorkspaceProps {
   onValidate: () => void;
   onExport: () => void;
   onOpenReliquatReport: () => void;
-  onOpenQualityPanel: () => void;
   onExitSession: () => void;
   onLogout: () => void;
   onQcDecision?: (scanId: string, qcStatus: 'approved' | 'rejected', details?: { nonConformityType?: string; decisionType?: string; rejectedQuantity?: number }) => void;
   onRedListChanged?: () => void;
   redList?: string[];
+  redListEntries?: QualityRedListEntry[];
+  onReceptionFromQc?: (code: string, orderNumber: string | undefined, quantity: number, qcData?: { status: 'approved' | 'rejected'; conformingQuantity: number; nonConformingQuantity: number; procedure: { checks: any[]; startedAt: string; remarks: string } }) => void;
+  onCloseRedList?: (entryId: string) => void;
 }
 
 export const ReceptionWorkspace: React.FC<ReceptionWorkspaceProps> = (props) => {
@@ -99,7 +101,6 @@ export const ReceptionWorkspace: React.FC<ReceptionWorkspaceProps> = (props) => 
         anomalyCount={anomalyLines.length}
         filterEcartOnly={filterEcartOnly}
         onToggleFilter={setFilterEcartOnly}
-        onToggleRedListPanel={() => setShowRedListPanel(!showRedListPanel)}
       />
     </>
   );

@@ -283,10 +283,15 @@ class QualityRedListCreate(BaseModel):
     article_code: str
     designation: Optional[str] = None
     reason: str
+    criteria: Optional[list] = None
 
 
 class QualityRedListUpdate(BaseModel):
     reason: str
+
+
+class QualityRedListUpdateCriteria(BaseModel):
+    criteria: list
 
 
 class QualityRedListOut(BaseModel):
@@ -295,6 +300,8 @@ class QualityRedListOut(BaseModel):
     designation: Optional[str]
     reason: str
     success_counter: int
+    criteria: Optional[list] = None
+    status: str = "ACTIVE"
     created_at: datetime
 
     model_config = {"from_attributes": True}

@@ -271,8 +271,6 @@ async def update_scan_qc(session_id: UUID, scan_id: UUID, data: QcDecision, db: 
         red_entry = red_list_result.scalar_one_or_none()
         if red_entry:
             red_entry.success_counter += 1
-            if red_entry.success_counter >= 3:
-                await db.delete(red_entry)
     elif data.qc_status == "rejected":
         # Si rejeté, on a les quantités détaillées fournies par le contrôleur
         # conforming_quantity + non_conforming_quantity = quantity (total scanné)

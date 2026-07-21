@@ -53,12 +53,21 @@ export interface QcProcedureCheck {
   verifiedBy?: string;
 }
 
+export interface QcDefectCriterion {
+  id: string;
+  typeDefaut: string;
+  description: string;
+  isBlocking: boolean;
+}
+
 export interface QualityRedListEntry {
   id: string;
   article_code: string;
   designation: string | null;
   reason: string;
   success_counter: number;
+  criteria: QcDefectCriterion[];
+  status: 'ACTIVE' | 'CLOSED';
   created_at: string;
 }
 

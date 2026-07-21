@@ -10,11 +10,10 @@ import { ModeSelectionScreen } from './components/ModeSelectionScreen';
 import { PackingList } from './components/PackingList';
 import { ConfigurationScreen } from './components/ConfigurationScreen';
 import { ReliquatReportPanel } from './components/ReliquatReportPanel';
-import { QualityReceptionPanel } from './components/QualityReceptionPanel';
 import { RedListInlinePanel } from './components/RedListInlinePanel';
 import { ReceptionWorkspace } from './components/ReceptionWorkspace';
 import { useMediaQuery } from './hooks/useMediaQuery';
-import { InvoiceItem, ScannedItem, ReconciliationStatus, Tab, SessionMetadata, AppMode, Article, Client, Supplier, Role, ReliquatLineDecision, QcProcedure } from './types';
+import { InvoiceItem, ScannedItem, ReconciliationStatus, Tab, SessionMetadata, AppMode, Article, Client, Supplier, Role, ReliquatLineDecision, QcProcedure, QualityRedListEntry } from './types';
 import { generateDiscrepancyReport } from './services/reportGenerator';
 import { api, setAuthToken, clearAuthToken, getAuthToken, SessionApi, SessionDetailApi, InvoiceItemApi, ScannedItemApi, CreateSessionPayload } from './services/api';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
@@ -60,6 +59,7 @@ export default function App() {
   const [reliquatDecisions, setReliquatDecisions] = useState<Record<string, ReliquatLineDecision>>({});
   const [reliquatReportStatus, setReliquatReportStatus] = useState<'DRAFT' | 'FINALIZED'>('DRAFT');
   const [redList, setRedList] = useState<string[]>([]);
+  const [redListEntries, setRedListEntries] = useState<QualityRedListEntry[]>([]);
   const [redListRefreshKey, setRedListRefreshKey] = useState(0);
   const [showRedListPanel, setShowRedListPanel] = useState(false);
   const redListFetched = useRef(false);
@@ -327,6 +327,7 @@ export default function App() {
             try {
               const list = await api.quality.listRedList();
               setRedList(list.map(e => e.article_code.toUpperCase()));
+              setRedListEntries(list as QualityRedListEntry[]);
               redListFetched.current = true;
             } catch (_) {}
           }
@@ -375,6 +376,7 @@ export default function App() {
       try {
         const list = await api.quality.listRedList();
         setRedList(list.map(e => e.article_code.toUpperCase()));
+        setRedListEntries(list as QualityRedListEntry[]);
       } catch (_) {}
     } catch (err) {
       // Silent fail
@@ -770,6 +772,7 @@ export default function App() {
         try {
           const list = await api.quality.listRedList();
           setRedList(list.map(e => e.article_code.toUpperCase()));
+          setRedListEntries(list as QualityRedListEntry[]);
         } catch (_) {}
       } catch (err: any) {
         toast(err.message || 'Erreur QC', 'error');
@@ -777,107 +780,7 @@ export default function App() {
     }
   }, [sessionMeta, user, toast]);
 
-  const handleAddQcScan = useCallback((code: string, qty: number = 1) => {
-    if (!sessionMeta) return;
-    const refItem = invoiceItems.find(i => i.code === code);
 
-    const newItem: ScannedItem = {
-      id: Date.now().toString(),
-      code,
-      designation: refItem?.designation,
-      quantity: qty,
-      location: refItem?.location || '',
-      paletteId: 'QC_MANUAL',
-      orderNumber: refItem?.orderNumber,
-      timestamp: new Date(),
-      source: 'QC_MANUAL',
-      operator: user || 'Unknown',
-      requiresQC: true,
-      qcStatus: 'pending',
-    };
-
-    const snapshot = [...scannedItems];
-    setScannedItems(prev => [newItem, ...prev]);
-
-      enqueue({
-        id: `qcscan-${sessionMeta.id}-${code}-${Date.now()}`,
-        execute: () => api.sessions.addScan(sessionMeta.id, {
-          code,
-          quantity: qty,
-          order_number: refItem?.orderNumber,
-          designation: refItem?.designation,
-          location: refItem?.location,
-          palette_id: 'QC_MANUAL',
-          source: 'QC_MANUAL',
-        }),
-        snapshot,
-        rollback: (s: ScannedItem[]) => setScannedItems(s),
-      });
-  }, [sessionMeta, user, invoiceItems, scannedItems]);
-
-  const handleRemoveScan = useCallback((scanId: string) => {
-    setScannedItems(prev => prev.filter(s => s.id !== scanId));
-  }, []);
-
-  const handleQcReception = useCallback((code: string, orderNumber: string | undefined, qty: number, qcData?: { status: 'approved' | 'rejected'; conformingQuantity: number; nonConformingQuantity: number; procedure: QcProcedure }) => {
-    if (!sessionMeta) return;
-    const refItem = invoiceItems.find(i => i.code.toUpperCase() === code.toUpperCase());
-
-    const correctionItem: ScannedItem = {
-      id: Date.now().toString(),
-      code,
-      designation: refItem?.designation,
-      quantity: qty,
-      location: refItem?.location || '',
-      paletteId: 'CORRECTION',
-      orderNumber,
-      timestamp: new Date(),
-      source: 'CORRECTION',
-      operator: user || 'Admin',
-      ...(qcData ? {
-        requiresQC: true,
-        qcStatus: qcData.status,
-        qcCheckedBy: user || 'Unknown',
-        qcCheckedAt: new Date().toISOString(),
-        conformingQuantity: qcData.conformingQuantity,
-        nonConformingQuantity: qcData.nonConformingQuantity,
-        qcProcedure: qcData.procedure,
-        qcReleased: true,
-        qcReleasedAt: new Date().toISOString(),
-        qcReleasedBy: user || 'Unknown',
-      } : {}),
-    };
-
-    const snapshot = [...scannedItems];
-    setScannedItems(prev => [correctionItem, ...prev]);
-
-    if (sessionMeta) {
-      enqueue({
-        id: `reception-${sessionMeta.id}-${code}-${Date.now()}`,
-        execute: () => api.sessions.addScan(sessionMeta.id, {
-          code,
-          quantity: qty,
-          order_number: orderNumber,
-          designation: refItem?.designation,
-          location: refItem?.location,
-          palette_id: 'CORRECTION',
-          source: 'CORRECTION',
-          operator: user || 'Admin',
-          ...(qcData ? {
-            qc_required: true,
-            qc_status: qcData.status,
-            qc_checked_by: user || 'Unknown',
-            conforming_quantity: qcData.conformingQuantity,
-            non_conforming_quantity: qcData.nonConformingQuantity,
-            qc_procedure: qcData.procedure,
-            qc_released: true,
-          } : {}),
-        }),
-        snapshot,
-        rollback: (s: ScannedItem[]) => setScannedItems(s),
-      });
-    }
-  }, [sessionMeta, user, invoiceItems, scannedItems]);
 
   const handleUpdateQuantity = async (newTotalQty: number, qcData?: { status: 'approved' | 'rejected'; conformingQuantity: number; nonConformingQuantity: number; procedure: QcProcedure }) => {
     if (!editingItem) return;
@@ -943,6 +846,78 @@ export default function App() {
       });
     }
   };
+
+  const handleReceptionFromQc = useCallback((code: string, orderNumber: string | undefined, qty: number, qcData?: { status: 'approved' | 'rejected'; conformingQuantity: number; nonConformingQuantity: number; procedure: QcProcedure }) => {
+    if (!sessionMeta) return;
+    const refItem = invoiceItems.find(i => i.code.toUpperCase() === code.toUpperCase());
+
+    const correctionItem: ScannedItem = {
+      id: Date.now().toString(),
+      code,
+      designation: refItem?.designation,
+      quantity: qty,
+      location: refItem?.location || '',
+      paletteId: 'CORRECTION',
+      orderNumber,
+      timestamp: new Date(),
+      source: 'CORRECTION',
+      operator: user || 'Admin',
+      ...(qcData ? {
+        requiresQC: true,
+        qcStatus: qcData.status,
+        qcCheckedBy: user || 'Unknown',
+        qcCheckedAt: new Date().toISOString(),
+        conformingQuantity: qcData.conformingQuantity,
+        nonConformingQuantity: qcData.nonConformingQuantity,
+        qcProcedure: qcData.procedure,
+        qcReleased: true,
+        qcReleasedAt: new Date().toISOString(),
+        qcReleasedBy: user || 'Unknown',
+      } : {}),
+    };
+
+    const snapshot = [...scannedItems];
+    setScannedItems(prev => [correctionItem, ...prev]);
+
+    if (sessionMeta) {
+      enqueue({
+        id: `reception-${sessionMeta.id}-${code}-${Date.now()}`,
+        execute: () => api.sessions.addScan(sessionMeta.id, {
+          code,
+          quantity: qty,
+          order_number: orderNumber,
+          designation: refItem?.designation,
+          location: refItem?.location,
+          palette_id: 'CORRECTION',
+          source: 'CORRECTION',
+          operator: user || 'Admin',
+          ...(qcData ? {
+            qc_required: true,
+            qc_status: qcData.status,
+            qc_checked_by: user || 'Unknown',
+            conforming_quantity: qcData.conformingQuantity,
+            non_conforming_quantity: qcData.nonConformingQuantity,
+            qc_procedure: qcData.procedure,
+            qc_released: true,
+          } : {}),
+        }),
+        snapshot,
+        rollback: (s: ScannedItem[]) => setScannedItems(s),
+      });
+    }
+  }, [sessionMeta, user, invoiceItems, scannedItems]);
+
+  const handleCloseRedList = useCallback(async (entryId: string) => {
+    try {
+      const updated = await api.quality.closeRedList(entryId);
+      setRedListEntries(prev => prev.map(e => e.id === entryId ? { ...e, status: 'CLOSED' } : e));
+      setRedList(prev => prev.filter(c => {
+        const e = redListEntries.find(re => re.id === entryId);
+        return e ? e.article_code.toUpperCase() !== c : true;
+      }));
+      toast('Article retire de la Liste Rouge', 'success');
+    } catch (_) {}
+  }, [redListEntries]);
 
   const handleValidation = async () => {
       if (isValidated) {
@@ -1106,16 +1081,6 @@ export default function App() {
                         </button>
                     )}
 
-                    <button onClick={() => setShowRedListPanel(!showRedListPanel)}
-                      className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                        showRedListPanel
-                          ? 'bg-rose-600 text-white'
-                          : 'text-rose-600 hover:bg-rose-50'
-                      }`}>
-                      <ShieldAlert size={18} />
-                      <span className="hidden md:inline">Liste Rouge</span>
-                    </button>
-                    
                     <button 
                          onClick={() => setAppMode(null)} 
                          className="flex items-center gap-2 text-slate-500 hover:text-indigo-600 px-3 py-1.5 rounded-lg hover:bg-slate-100 transition-colors text-sm font-medium"
@@ -1133,15 +1098,6 @@ export default function App() {
             </header>
 
             <div className="flex-1 p-8 max-w-6xl mx-auto w-full">
-                {showRedListPanel && (
-                  <div className="mb-6">
-                    <RedListInlinePanel
-                      invoiceItems={[]}
-                      onChanged={handleRedListChanged}
-                      onClose={() => setShowRedListPanel(false)}
-                    />
-                  </div>
-                )}
                 {appMode === 'RECEPTION' && hasRight('view_dashboard') && <MainDashboard sessions={sessions} />}
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
                     <div>
@@ -1328,7 +1284,6 @@ export default function App() {
                 </div>
                 <h1 className="text-lg md:text-xl font-bold text-slate-800">
                     {activeTab === Tab.RECEIPT && uiConfig.headerTitle}
-                    {activeTab === Tab.QUALITY && 'Contrôle Qualité — Liste Rouge'}
                     {activeTab === Tab.CONFIGURATION && 'Configuration Système'}
                 </h1>
                 <div className="flex items-center gap-2">
@@ -1349,19 +1304,14 @@ export default function App() {
               </p>
           </div>
           
-          <div className="flex items-center gap-2 mt-3 md:mt-0">
-             {/* Quality Tab button — only during active session */}
-             <button
-               onClick={() => setActiveTab(activeTab === Tab.QUALITY ? Tab.RECEIPT : Tab.QUALITY)}
-               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors border ${
-                 activeTab === Tab.QUALITY
-                   ? 'bg-rose-600 text-white border-rose-600'
-                   : 'bg-white text-rose-600 border-rose-200 hover:bg-rose-50'
-               }`}
-             >
-               <ShieldAlert size={14} />
-               Qualité
-             </button>
+           <div className="flex items-center gap-2 mt-3 md:mt-0">
+              <button onClick={() => setShowRedListPanel(!showRedListPanel)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors border ${
+                  showRedListPanel ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-rose-600 border-rose-200 hover:bg-rose-50'
+                }`}>
+                <ShieldAlert size={14} />
+                Liste Rouge {redList.length > 0 && <span className="ml-0.5">({redList.length})</span>}
+              </button>
 
              {isValidated ? (
                  <span className="px-3 py-1.5 bg-emerald-100 text-emerald-700 font-bold rounded-lg border border-emerald-200 flex items-center gap-2 text-xs md:text-sm">
@@ -1412,9 +1362,7 @@ export default function App() {
                 const isQcBlocked = redList.includes(code) && !scannedItems.some(s =>
                   s.code.toUpperCase() === code && s.qcStatus === 'approved' && (s.conformingQuantity ?? 0) > 0
                 );
-                if (isQcBlocked) {
-                  setActiveTab(Tab.QUALITY);
-                } else {
+                if (!isQcBlocked) {
                   setEditingItem(item);
                 }
               }}
@@ -1422,32 +1370,16 @@ export default function App() {
               onSaveScannedDirect={handleSaveScannedDirect}
               onValidate={handleValidation}
               onExport={handleExport}
-              onOpenQualityPanel={() => setActiveTab(Tab.QUALITY)}
               onRedListChanged={handleRedListChanged}
               onOpenReliquatReport={() => { setActiveTab(Tab.REPORT); setReliquatReportStatus('DRAFT'); }}
-              onAddQcScan={handleAddQcScan}
               onExitSession={handleExitSession}
               onLogout={handleLogout}
               onQcDecision={handleQcDecision}
               redList={redList}
+              redListEntries={redListEntries}
+              onReceptionFromQc={handleReceptionFromQc}
+              onCloseRedList={handleCloseRedList}
             />
-          )}
-
-          {activeTab === Tab.QUALITY && (
-            <div className="max-w-4xl mx-auto">
-              <QualityReceptionPanel
-                scannedItems={scannedItems}
-                sessionMeta={sessionMeta}
-                user={user || ''}
-                redList={redList}
-                invoiceItems={invoiceItems}
-                onQcDecision={handleQcDecision}
-                onAddQcScan={handleAddQcScan}
-                onBack={() => setActiveTab(Tab.RECEIPT)}
-                onRemoveScan={handleRemoveScan}
-                onReceptionSave={handleQcReception}
-              />
-            </div>
           )}
 
           {activeTab === Tab.REPORT && (
@@ -1481,9 +1413,6 @@ export default function App() {
         <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 flex justify-around items-center h-16 z-40">
             <button onClick={() => setActiveTab(Tab.RECEIPT)} className={`flex flex-col items-center justify-center w-full h-full ${activeTab === Tab.RECEIPT ? uiConfig.themeColor : 'text-slate-400'}`}>
                 <ListChecks size={24} />
-            </button>
-            <button onClick={() => setActiveTab(activeTab === Tab.QUALITY ? Tab.RECEIPT : Tab.QUALITY)} className={`flex flex-col items-center justify-center w-full h-full border-l border-slate-100 ${activeTab === Tab.QUALITY ? 'text-rose-600 bg-rose-50' : 'text-slate-400'}`}>
-                 <ShieldAlert size={24} />
             </button>
             <button onClick={handleExitSession} className={`flex flex-col items-center justify-center w-full h-full text-slate-400 border-l border-slate-100 bg-slate-50`}>
                  <Home size={24} className="text-slate-500" />

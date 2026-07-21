@@ -1,11 +1,19 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { ReconciliationStatus, ScannedItem, SessionMetadata, AppMode, InvoiceItem } from '../types';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { ReconciliationStatus, ScannedItem, SessionMetadata, AppMode, InvoiceItem, QcDefectCriterion, QcProcedure, QualityRedListEntry } from '../types';
 import { ReconciliationTable } from './ReconciliationTable';
 import { UnifiedSearchScan } from './UnifiedSearchScan';
 
-import { Scan, CheckCheck, History, FileText, Clock, AlertTriangle, Home, Filter, X, Box, Check, ShieldAlert, ShieldCheck, Shield, CheckCircle, XCircle, AlertCircle, Clock as ClockIcon, Search } from 'lucide-react';
+import { Scan, CheckCheck, History, FileText, Clock, AlertTriangle, Home, Filter, X, Box, Check, ShieldAlert, ShieldCheck, Shield, CheckCircle, XCircle, AlertCircle, Clock as ClockIcon, Search, ArrowLeft, ThumbsDown, Save, Eye, Ruler, FileText as FileTextIcon, Package, Calendar, Flag, Award, Unlock } from 'lucide-react';
 
 const qcStatusOrder = { pending: 0, rejected: 1, none: 2, approved: 3 } as const;
+
+const NON_CONFORMITY_TYPES = [
+  'Defaut dimensionnel', 'Defaut esthetique', 'Defaut matiere',
+  'Erreur reference', 'Erreur quantite', 'Emballage degrade',
+  'Non-conforme documentaire', 'Conformite FIFO non respectee', 'Autre',
+];
+
+const DECISION_TYPES = ['Retour fournisseur', 'Tri', 'Mise au rebut', 'Derogation'];
 
 interface DesktopReceptionViewProps {
   reconciliationData: ReconciliationStatus[];
@@ -28,25 +36,26 @@ interface DesktopReceptionViewProps {
   onValidate: () => void;
   onExport: () => void;
   onOpenReliquatReport: () => void;
-  onOpenQualityPanel: () => void;
-  onToggleRedListPanel: () => void;
   onExitSession: () => void;
   onLogout: () => void;
   onQcDecision?: (scanId: string, qcStatus: 'approved' | 'rejected', details?: { 
     nonConformityType?: string; 
     decisionType?: string; 
     rejectedQuantity?: number;
-    conformingQuantity?: number;  // Nouveau: quantité conforme
-    nonConformingQuantity?: number;  // Nouveau: quantité non-conforme
+    conformingQuantity?: number;
+    nonConformingQuantity?: number;
   }) => void;
+  onReceptionFromQc?: (code: string, orderNumber: string | undefined, quantity: number, qcData?: { status: 'approved' | 'rejected'; conformingQuantity: number; nonConformingQuantity: number; procedure: QcProcedure }) => void;
   redList?: string[];
+  redListEntries?: QualityRedListEntry[];
+  onCloseRedList?: (entryId: string) => void;
 }
 
 export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
   reconciliationData, invoiceItems, filteredData, sessionMeta, recentActivity, appMode, uiConfig,
   isValidated, canEdit, user, hasRight, anomalyCount, filterEcartOnly, onToggleFilter,
-  onScan, onEditItem, onValidate, onExport, onOpenReliquatReport, onOpenQualityPanel, onToggleRedListPanel, onExitSession, onLogout,
-  onQcDecision, redList, scannedItems,
+  onScan, onEditItem, onValidate, onExport, onOpenReliquatReport, onExitSession, onLogout,
+  onQcDecision, onReceptionFromQc, redList, scannedItems, redListEntries, onCloseRedList,
 }) => {
   const recentDisplay = recentActivity.slice(0, 10);
   const hasPendingQc = useMemo(() => scannedItems.some(s => 
@@ -107,15 +116,46 @@ export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
     );
   }, [selectedArticle, redList, scannedItems]);
 
+  // QC detail panel state
+  const [qcSelection, setQcSelection] = useState<{
+    code: string;
+    invoiceItem: InvoiceItem;
+    scans: ScannedItem[];
+    criteria: QcDefectCriterion[];
+    redListEntry?: QualityRedListEntry;
+  } | null>(null);
+  const [qcCriteriaResults, setQcCriteriaResults] = useState<Record<string, 'pass' | 'fail'>>({});
+  const [qcConformeQty, setQcConformeQty] = useState<number | ''>('');
+  const [qcNonConformeQty, setQcNonConformeQty] = useState<number | ''>('');
+  const [qcNonConformityType, setQcNonConformityType] = useState('');
+  const [qcDecisionType, setQcDecisionType] = useState('');
+  const [qcDone, setQcDone] = useState(false);
+  const [receptionQty, setReceptionQty] = useState<number | ''>('');
+  const [showCloseModal, setShowCloseModal] = useState(false);
+
   const handleDirectBarcode = (raw: string) => {
     const parts = raw.split(';');
     const code = parts[0].trim();
     const orderNum = parts.length >= 3 ? parts[1].trim() : undefined;
     const qty = parseInt(parts[parts.length - 1]) || 1;
     onScan(code, qty, orderNum);
+    if (redList?.includes(code.toUpperCase()) && !qcSelection) {
+      const invoiceItem = invoiceItems.find(i => i.code.toUpperCase() === code.toUpperCase());
+      if (invoiceItem) {
+        handleSelectForQc({ item: invoiceItem, scans: scannedItems.filter(s => s.code.toUpperCase() === code.toUpperCase()) });
+      }
+    }
   };
 
   const handleSelectArticle = (article: ReconciliationStatus) => {
+    const code = article.item.code.toUpperCase();
+    if (redList?.includes(code)) {
+      const invoiceItem = invoiceItems.find(i => i.code.toUpperCase() === code);
+      if (invoiceItem) {
+        handleSelectForQc({ item: invoiceItem, scans: scannedItems.filter(s => s.code.toUpperCase() === code) });
+        return;
+      }
+    }
     setSelectedArticle(article);
     setQtyInput(1);
   };
@@ -125,6 +165,99 @@ export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
     onScan(selectedArticle.item.code, qtyInput, selectedArticle.item.orderNumber);
     setSelectedArticle(null);
     setQtyInput(1);
+  };
+
+  // QC helpers
+  const allCriteriaDone = qcSelection ? qcSelection.criteria.every(c => qcCriteriaResults[c.id] !== undefined) : false;
+  const anyCriteriaFailed = qcSelection ? qcSelection.criteria.some(c => qcCriteriaResults[c.id] === 'fail') : false;
+  const totalScanned = qcSelection ? qcSelection.scans.reduce((s, sc) => s + sc.quantity, 0) : 0;
+  const parsedConforme = qcConformeQty === '' ? 0 : qcConformeQty;
+  const parsedNonConforme = qcNonConformeQty === '' ? 0 : qcNonConformeQty;
+  const maxReception = totalScanned - parsedNonConforme;
+
+  const handleSelectForQc = useCallback((ctrl: { item: InvoiceItem; scans: ScannedItem[] }) => {
+    const entry = (redListEntries || []).find(e => e.article_code.toUpperCase() === ctrl.item.code.toUpperCase());
+    setQcSelection({
+      code: ctrl.item.code,
+      invoiceItem: ctrl.item,
+      scans: ctrl.scans,
+      criteria: entry?.criteria || [],
+      redListEntry: entry,
+    });
+    setQcCriteriaResults({});
+    setQcConformeQty('');
+    setQcNonConformeQty('');
+    setQcNonConformityType('');
+    setQcDecisionType('');
+    setQcDone(false);
+    setReceptionQty('');
+    setShowCloseModal(false);
+  }, [redListEntries, scannedItems]);
+
+  const handleTableRowClick = useCallback((row: ReconciliationStatus) => {
+    if (!canEdit) return;
+    const code = row.item.code.toUpperCase();
+    if (redList.includes(code) && !scannedItems.some(s =>
+      s.code.toUpperCase() === code && s.qcStatus === 'approved' && (s.conformingQuantity ?? 0) > 0
+    )) {
+      const ctrl = itemsToControl.find(c => c.item.code.toUpperCase() === code);
+      if (ctrl) { handleSelectForQc(ctrl); return; }
+    }
+    onEditItem(row);
+  }, [canEdit, redList, scannedItems, itemsToControl, onEditItem, handleSelectForQc]);
+
+  const handleQcValidate = () => {
+    if (!qcSelection || !allCriteriaDone) return;
+    const cQty = qcConformeQty === '' ? 0 : qcConformeQty;
+    const nQty = qcNonConformeQty === '' ? 0 : qcNonConformeQty;
+    const qcStatus = anyCriteriaFailed ? 'rejected' : 'approved';
+
+    const targetScan = qcSelection.scans.find(s => !s.qcStatus || s.qcStatus === 'pending') || qcSelection.scans[0];
+    if (targetScan && onQcDecision) {
+      onQcDecision(targetScan.id, qcStatus, {
+        conformingQuantity: cQty,
+        nonConformingQuantity: nQty,
+        nonConformityType: anyCriteriaFailed ? qcNonConformityType : undefined,
+        decisionType: anyCriteriaFailed ? qcDecisionType : undefined,
+        rejectedQuantity: nQty,
+      });
+    }
+    setQcDone(true);
+
+    if (!anyCriteriaFailed && qcSelection.redListEntry && qcSelection.redListEntry.success_counter >= 2) {
+      setShowCloseModal(true);
+    }
+  };
+
+  const handleQcReception = () => {
+    if (!qcSelection || receptionQty === '' || receptionQty === 0) return;
+    const nQty = qcNonConformeQty === '' ? 0 : qcNonConformeQty;
+    const cQty = qcConformeQty === '' ? 0 : qcConformeQty;
+    onReceptionFromQc?.(qcSelection.code, qcSelection.invoiceItem.orderNumber, receptionQty as number, {
+      status: anyCriteriaFailed ? 'rejected' : 'approved',
+      conformingQuantity: cQty,
+      nonConformingQuantity: nQty,
+      procedure: { checks: [], startedAt: new Date().toISOString(), remarks: '' },
+    });
+    setQcSelection(null);
+  };
+
+  const handleCloseRedListConfirm = () => {
+    if (qcSelection?.redListEntry && onCloseRedList) {
+      onCloseRedList(qcSelection.redListEntry.id);
+    }
+    setShowCloseModal(false);
+    setQcSelection(null);
+  };
+
+  const getCategoryIcon = (typeDefaut: string) => {
+    const t = typeDefaut.toUpperCase();
+    if (t.includes('VISUEL')) return <Eye size={14} />;
+    if (t.includes('DIMENSION') || t.includes('COTE')) return <Ruler size={14} />;
+    if (t.includes('DOCUMENT') || t.includes('FICHE')) return <FileTextIcon size={14} />;
+    if (t.includes('EMBALLAGE') || t.includes('PACKAG')) return <Package size={14} />;
+    if (t.includes('FIFO')) return <Calendar size={14} />;
+    return <Flag size={14} />;
   };
 
   return (
@@ -177,25 +310,6 @@ export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
               Rapport Litige
             </button>
           )}
-
-          <button onClick={onOpenQualityPanel}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-rose-600 border border-rose-200 rounded-lg text-xs font-bold hover:bg-rose-50 transition-colors relative"
-          >
-            <ShieldAlert size={14} />
-            Qualité
-            {hasPendingQc > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[18px] h-5 bg-rose-600 text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1.5">
-                {hasPendingQc > 9 ? '9+' : hasPendingQc}
-              </span>
-            )}
-          </button>
-
-          <button onClick={onToggleRedListPanel}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-rose-600 border border-rose-200 rounded-lg text-xs font-bold hover:bg-rose-50 transition-colors"
-          >
-            <ShieldAlert size={14} />
-            Liste Rouge
-          </button>
 
           <button onClick={onExitSession}
             className="flex items-center gap-1.5 px-3 py-1.5 text-slate-500 hover:text-slate-800 border border-slate-200 rounded-lg text-xs font-bold hover:bg-slate-50 transition-colors"
@@ -301,7 +415,7 @@ export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
           <div className="flex-1 min-h-[300px] lg:min-h-0 relative">
             <ReconciliationTable
               data={filteredData}
-              onRowClick={(row) => canEdit && onEditItem(row)}
+              onRowClick={(row) => handleTableRowClick(row)}
               onEdit={(row) => canEdit && onEditItem(row)}
               readOnly={!canEdit}
               redList={redList}
@@ -312,70 +426,253 @@ export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
 
         {/* Right: History + Finalization (col-span-1) */}
         <div className="lg:col-span-1 flex flex-col gap-4">
-          {/* Articles à Contrôler Panel */}
-          <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
-            <div className="p-3 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Shield size={14} className="text-rose-600" />
-                <h3 className="font-semibold text-slate-700 text-sm">Articles à Contrôler</h3>
-                <span className="text-xs font-bold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded-full">{itemsToControl.length}</span>
-              </div>
-            </div>
-            <div className="overflow-auto max-h-[200px] custom-scrollbar">
-              {itemsToControl.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-400">
-                  <ShieldCheck size={24} className="mx-auto mb-2 opacity-30" />
-                  Aucun article à contrôler
+          {/* QC Panel — List or Detail mode */}
+          {!qcSelection ? (
+            <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
+              <div className="p-3 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Shield size={14} className="text-rose-600" />
+                  <h3 className="font-semibold text-slate-700 text-sm">Articles à Contrôler</h3>
+                  <span className="text-xs font-bold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded-full">{itemsToControl.length}</span>
                 </div>
-              ) : (
-                <ul className="divide-y divide-slate-100">
-                  {itemsToControl.map((ctrl, idx) => (
-                    <li key={idx} className="p-3 hover:bg-slate-50 flex justify-between items-center text-sm">
-                      <div className="overflow-hidden mr-2 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-slate-800 block truncate max-w-[120px]">{ctrl.item.code}</span>
-                          <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                            ctrl.qcStatus === 'pending' ? 'bg-amber-100 text-amber-700' :
-                            ctrl.qcStatus === 'rejected' ? 'bg-rose-100 text-rose-700' :
-                            ctrl.qcStatus === 'approved' ? 'bg-emerald-100 text-emerald-700' :
-                            'bg-slate-100 text-slate-600'
-                          }`}>
-                            {ctrl.qcStatus === 'pending' ? 'EN ATTENTE' : 
-                             ctrl.qcStatus === 'rejected' ? 'NON CONFORME' : 
-                             ctrl.qcStatus === 'approved' ? 'APPROUVÉ' : 'À FAIRE'}
+              </div>
+              <div className="overflow-auto max-h-[250px] custom-scrollbar">
+                {itemsToControl.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-400">
+                    <ShieldCheck size={24} className="mx-auto mb-2 opacity-30" />
+                    Aucun article à contrôler
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-slate-100">
+                    {itemsToControl.map((ctrl, idx) => (
+                      <li key={idx}
+                        onClick={() => handleSelectForQc(ctrl)}
+                        className="p-3 hover:bg-indigo-50 cursor-pointer flex justify-between items-center text-sm transition-colors">
+                        <div className="overflow-hidden mr-2 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-slate-800 block truncate max-w-[120px]">{ctrl.item.code}</span>
+                            <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              ctrl.qcStatus === 'pending' ? 'bg-amber-100 text-amber-700' :
+                              ctrl.qcStatus === 'rejected' ? 'bg-rose-100 text-rose-700' :
+                              ctrl.qcStatus === 'approved' ? 'bg-emerald-100 text-emerald-700' :
+                              'bg-slate-100 text-slate-600'
+                            }`}>
+                              {ctrl.qcStatus === 'pending' ? 'EN ATTENTE' : 
+                               ctrl.qcStatus === 'rejected' ? 'NON CONFORME' : 
+                               ctrl.qcStatus === 'approved' ? 'APPROUVÉ' : 'À FAIRE'}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-slate-400 truncate">{ctrl.item.designation}</span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs font-mono text-slate-500 bg-slate-50 px-2 py-0.5 rounded">
+                            {ctrl.totalScanned}/{ctrl.item.expectedQuantity}
                           </span>
                         </div>
-                        <span className="text-[10px] text-slate-400 truncate">{ctrl.item.designation}</span>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-xs font-mono text-slate-500 bg-slate-50 px-2 py-0.5 rounded">
-                          {ctrl.totalScanned}/{ctrl.item.expectedQuantity}
-                        </span>
-                        {ctrl.qcStatus === 'pending' && onQcDecision && (
-                          <div className="flex gap-1">
-                            <button 
-                              onClick={(e) => { e.stopPropagation(); onQcDecision(ctrl.scans[0]?.id || '', 'approved'); }} 
-                              className="p-1 bg-emerald-100 text-emerald-700 rounded hover:bg-emerald-200 transition-colors" 
-                              title="Valider conforme"
-                            >
-                              <CheckCheck size={10} />
-                            </button>
-                            <button 
-                              onClick={(e) => { e.stopPropagation(); onQcDecision(ctrl.scans[0]?.id || '', 'rejected'); }} 
-                              className="p-1 bg-rose-100 text-rose-700 rounded hover:bg-rose-200 transition-colors" 
-                              title="Non conforme"
-                            >
-                              <X size={10} />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
-          </div>
+          ) : (
+            /* QC Detail Panel */
+            <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
+              <div className="p-3 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <button onClick={() => setQcSelection(null)}
+                    className="p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-200 rounded-lg transition-colors">
+                    <ArrowLeft size={16} />
+                  </button>
+                  <h3 className="font-semibold text-slate-700 text-sm">Contrôle: {qcSelection.code}</h3>
+                </div>
+                {qcSelection.redListEntry && (
+                  <span className="text-[9px] text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded font-bold">
+                    {qcSelection.redListEntry.success_counter}/3 lots
+                  </span>
+                )}
+              </div>
+              <div className="overflow-y-auto max-h-[400px] custom-scrollbar p-3 space-y-3">
+
+                {/* Informations article */}
+                <div className="text-xs text-slate-500">
+                  <p className="text-[10px] text-slate-400 truncate">{qcSelection.invoiceItem.designation}</p>
+                  <p>Scanné: <strong>{totalScanned}</strong> | Attendu: <strong>{qcSelection.invoiceItem.expectedQuantity}</strong></p>
+                </div>
+
+                {/* Critères dynamiques */}
+                {qcSelection.criteria.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] font-bold text-slate-500 uppercase">Critères de contrôle</p>
+                    {qcSelection.criteria.map(criterion => {
+                      const result = qcCriteriaResults[criterion.id];
+                      return (
+                        <div key={criterion.id} className={`p-2.5 rounded-lg border transition-colors ${
+                          result === 'pass' ? 'bg-emerald-50 border-emerald-200' :
+                          result === 'fail' ? 'bg-rose-50 border-rose-200' :
+                          'bg-slate-50 border-slate-200'
+                        }`}>
+                          <div className="flex items-center justify-between mb-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className={result === 'pass' ? 'text-emerald-600' : result === 'fail' ? 'text-rose-600' : 'text-slate-400'}>
+                                {getCategoryIcon(criterion.typeDefaut)}
+                              </span>
+                              <span className="text-[10px] font-bold text-slate-600">{criterion.typeDefaut}</span>
+                              {criterion.isBlocking && <span className="text-[8px] font-bold text-rose-500 bg-rose-50 px-1 rounded">Bloquant</span>}
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <button onClick={() => setQcCriteriaResults(prev => ({ ...prev, [criterion.id]: 'pass' }))}
+                                className={`p-1 rounded transition-colors ${result === 'pass' ? 'bg-emerald-200 text-emerald-800' : 'bg-slate-100 text-slate-400 hover:bg-emerald-50 hover:text-emerald-600'}`}
+                                title="Conforme">
+                                <CheckCircle size={12} />
+                              </button>
+                              <button onClick={() => setQcCriteriaResults(prev => ({ ...prev, [criterion.id]: 'fail' }))}
+                                className={`p-1 rounded transition-colors ${result === 'fail' ? 'bg-rose-200 text-rose-800' : 'bg-slate-100 text-slate-400 hover:bg-rose-50 hover:text-rose-600'}`}
+                                title="Non-conforme">
+                                <XCircle size={12} />
+                              </button>
+                            </div>
+                          </div>
+                          <p className="text-[9px] text-slate-600">{criterion.description}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="p-3 text-center text-xs text-slate-400 bg-slate-50 rounded-lg">
+                    Aucun critère configuré pour cet article
+                  </div>
+                )}
+
+                {/* Quantités conformes / non-conformes */}
+                {!qcDone && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Qté CONFORME</label>
+                      <input type="text" inputMode="numeric"
+                        value={qcConformeQty}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          const val = v === '' ? '' : Math.max(0, parseInt(v) || 0);
+                          setQcConformeQty(val);
+                          if (val !== '' && qcNonConformeQty === '') {
+                            setQcNonConformeQty(0);
+                          }
+                        }}
+                        className="w-full px-2.5 py-2 text-sm border border-emerald-300 rounded-lg bg-white focus:border-emerald-500 outline-none text-center font-bold"
+                        placeholder="0" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Qté NON-CONFORME</label>
+                      <input type="text" inputMode="numeric"
+                        value={qcNonConformeQty}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          const val = v === '' ? '' : Math.max(0, parseInt(v) || 0);
+                          setQcNonConformeQty(val);
+                          if (val !== '' && qcConformeQty === '') {
+                            setQcConformeQty(0);
+                          }
+                        }}
+                        className="w-full px-2.5 py-2 text-sm border border-rose-300 rounded-lg bg-white focus:border-rose-500 outline-none text-center font-bold"
+                        placeholder="0" />
+                    </div>
+                  </div>
+                )}
+
+                {/* Formulaire rejet si critère échoué */}
+                {anyCriteriaFailed && !qcDone && (
+                  <div className="space-y-2 p-2.5 bg-rose-50 border border-rose-200 rounded-lg">
+                    <p className="text-[10px] font-bold text-rose-700">Détails du rejet</p>
+                    <select value={qcNonConformityType}
+                      onChange={(e) => setQcNonConformityType(e.target.value)}
+                      className="w-full px-2.5 py-2 text-xs border border-rose-200 rounded-lg bg-white focus:border-rose-500 outline-none">
+                      <option value="">Type de non-conformité *</option>
+                      {NON_CONFORMITY_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                    <select value={qcDecisionType}
+                      onChange={(e) => setQcDecisionType(e.target.value)}
+                      className="w-full px-2.5 py-2 text-xs border border-rose-200 rounded-lg bg-white focus:border-rose-500 outline-none">
+                      <option value="">Décision</option>
+                      {DECISION_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                  </div>
+                )}
+
+                {/* Bouton valider QC */}
+                {!qcDone && (
+                  <button onClick={handleQcValidate}
+                    disabled={!allCriteriaDone}
+                    className="w-full py-2.5 rounded-xl font-bold text-sm shadow-lg flex items-center justify-center gap-2 transition-all disabled:opacity-40 disabled:cursor-not-allowed bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-200">
+                    <CheckCheck size={18} />
+                    Valider le contrôle
+                  </button>
+                )}
+
+                {/* Message QC fait */}
+                {qcDone && !showCloseModal && (
+                  <div className={`p-3 rounded-xl flex items-center gap-2 text-xs font-bold ${
+                    anyCriteriaFailed ? 'bg-rose-50 text-rose-800 border border-rose-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  }`}>
+                    {anyCriteriaFailed ? <X size={16} /> : <CheckCheck size={16} />}
+                    {anyCriteriaFailed ? 'Contrôle non-conforme' : 'Contrôle validé'}
+                  </div>
+                )}
+
+                {/* Réception quantitative après QC */}
+                {qcDone && !showCloseModal && !anyCriteriaFailed && (
+                  <div className="p-3 bg-white border border-indigo-100 rounded-xl space-y-2">
+                    <p className="text-xs font-bold text-slate-700">Réception quantitative</p>
+                    <p className="text-[10px] text-slate-500">
+                      Max autorisé: <strong className="text-emerald-700">{Math.max(0, maxReception)}</strong>
+                      {parsedNonConforme > 0 && <span className="text-rose-600"> ({parsedNonConforme} non-conforme(s))</span>}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <input type="number" min="0" max={Math.max(0, maxReception)}
+                        value={receptionQty}
+                        onChange={(e) => {
+                          const val = e.target.value === '' ? '' : Math.min(Math.max(0, maxReception), Math.max(0, parseInt(e.target.value) || 0));
+                          setReceptionQty(val as any);
+                        }}
+                        placeholder="0"
+                        className="flex-1 px-3 py-2.5 text-lg font-bold border-2 border-indigo-500 rounded-xl bg-white focus:outline-none focus:ring-4 focus:ring-indigo-100 text-center" />
+                      <button onClick={handleQcReception}
+                        disabled={receptionQty === '' || receptionQty === 0}
+                        className="px-4 py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-sm hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-lg shadow-emerald-200 flex items-center gap-2">
+                        <Save size={16} /> Valider
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Modal 3 lots */}
+          {showCloseModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 animate-in fade-in duration-150" onClick={() => setShowCloseModal(false)}>
+              <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm animate-in zoom-in-95 duration-150 p-5 space-y-4" onClick={e => e.stopPropagation()}>
+                <div className="flex items-center gap-3">
+                  <Award size={24} className="text-emerald-600" />
+                  <div>
+                    <h3 className="font-bold text-slate-800 text-base">3 Lots Conformes</h3>
+                    <p className="text-xs text-slate-500">Cet article a atteint 3 contrôles consécutifs sans défaut.</p>
+                  </div>
+                </div>
+                <p className="text-sm text-slate-600">Souhaitez-vous le retirer de la Liste Rouge ?</p>
+                <div className="flex gap-3 pt-2">
+                  <button onClick={() => { setShowCloseModal(false); setQcSelection(null); }}
+                    className="flex-1 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl font-bold text-sm hover:bg-slate-50 transition-colors">
+                    Maintenir en contrôle
+                  </button>
+                  <button onClick={handleCloseRedListConfirm}
+                    className="flex-1 py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-sm hover:bg-emerald-700 transition-colors flex items-center justify-center gap-2">
+                    <Unlock size={16} /> Clôturer le suivi
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
             <div className="p-3 border-b border-slate-100 bg-slate-50 flex items-center gap-2">
@@ -423,9 +720,9 @@ export const DesktopReceptionView: React.FC<DesktopReceptionViewProps> = ({
                     </li>
                   ))}
                 </ul>
-              )}
+                )}
+              </div>
             </div>
-          </div>
 
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col gap-3 sticky top-4">
             <h3 className="font-bold text-slate-700 text-sm flex items-center gap-2">

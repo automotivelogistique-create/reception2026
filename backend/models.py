@@ -165,6 +165,8 @@ class QualityRedList(Base):
     designation = Column(String(255))
     reason = Column(Text, nullable=False)
     success_counter = Column(Integer, default=0)
+    criteria = Column(JSONB, nullable=True, default=None)
+    status = Column(String(20), default="ACTIVE")
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
