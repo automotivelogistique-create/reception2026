@@ -1,16 +1,27 @@
-import React, { useState } from 'react';
-import { Archive, Lock, User, ArrowRight, Shield } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Archive, Lock, User, ArrowRight, Shield, Settings, Save, X } from 'lucide-react';
+import { setServerConfig, getServerConfig } from '../services/api';
 
 interface LoginScreenProps {
   onLogin: (username: string, password: string, role: string) => Promise<void>;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [loginRole, setLoginRole] = useState('Superviseur');
+  const [username, setUsername] = useState('Admin');
+  const [password, setPassword] = useState('admin');
+  const [loginRole, setLoginRole] = useState('Administrateur');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showServerConfig, setShowServerConfig] = useState(false);
+  const [serverIp, setServerIp] = useState('');
+  const [serverPort, setServerPort] = useState('8080');
+
+  // Pré-remplir depuis localStorage au chargement
+  useEffect(() => {
+    const config = getServerConfig();
+    setServerIp(config.ip);
+    setServerPort(config.port || '8080');
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -29,6 +40,28 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
     } finally {
         setIsSubmitting(false);
     }
+  };
+
+  const saveServerConfig = () => {
+    if (!serverIp.trim()) {
+        setError('Veuillez entrer une adresse IP serveur.');
+        return;
+    }
+    setServerConfig(serverIp.trim(), serverPort);
+    setShowServerConfig(false);
+    setError('');
+    // Afficher un message de succès temporaire
+    const btn = document.querySelector('[data-server-saved]');
+    if (btn) {
+        btn.textContent = '✓ Serveur configuré !';
+        setTimeout(() => btn.textContent = '', 2000);
+    }
+  };
+
+  const defaultLogin = () => {
+    setUsername('Admin');
+    setPassword('admin');
+    setLoginRole('Administrateur');
   };
 
   return (
@@ -93,8 +126,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                         <Shield size={16} />
                     </div>
-                    <select 
-                        value={loginRole} 
+                    <select
+                        value={loginRole}
                         onChange={(e) => setLoginRole(e.target.value)}
                         className="block w-full pl-10 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 appearance-none"
                     >
@@ -125,8 +158,95 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                 </>
               )}
             </button>
+            {/* Bouton connexion admin par défaut (APK embarqué) */}
+                <button
+              type="button"
+              onClick={defaultLogin}
+              className="w-full py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-medium transition-all flex items-center justify-center gap-2 mt-2 border border-slate-200"
+            >
+              <Shield size={16} />
+              <span>Connexion Admin (Admin / admin / Administrateur)</span>
+            </button>
+            {/* Bouton configuration serveur */}
+            <button
+              type="button"
+              onClick={() => setShowServerConfig(true)}
+              className="w-full py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-medium transition-all flex items-center justify-center gap-2 mt-2 border border-slate-200"
+            >
+              <Settings size={16} />
+              <span>Configurer le serveur</span>
+              {serverIp && <span className="text-xs bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-full">{serverIp}:{serverPort}</span>}
+            </button>
+            {error && error.includes('fetch') && (
+              <div className="mt-2 p-3 bg-amber-50 text-amber-800 text-sm rounded-lg border border-amber-200">
+                <p className="font-semibold">Serveur inaccessible</p>
+                <p>Vérifiez que le serveur est démarré sur:</p>
+                <code className="font-mono bg-amber-100 px-1 rounded">{serverIp ? `http://${serverIp}:${serverPort}` : 'http://[IP_SERVEUR]:8080'}</code>
+                <p className="mt-1">Configurez l'IP du serveur via le bouton "Configurer le serveur".</p>
+              </div>
+            )}
           </form>
         </div>
+
+        {/* Modal Configuration serveur */}
+        {showServerConfig && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
+              <div className="p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+                    <Settings size={20} />
+                    Configuration du serveur
+                  </h2>
+                  <button
+                    onClick={() => setShowServerConfig(false)}
+                    className="p-1 hover:bg-slate-100 rounded-lg transition-colors"
+                  >
+                    <X size={18} className="text-slate-500" />
+                  </button>
+                </div>
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Adresse IP du serveur</label>
+                    <input
+                      type="text"
+                      value={serverIp}
+                      onChange={(e) => setServerIp(e.target.value)}
+                      placeholder="ex: 10.0.0.188"
+                      className="block w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-medium text-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Port</label>
+                    <input
+                      type="text"
+                      value={serverPort}
+                      onChange={(e) => setServerPort(e.target.value)}
+                      className="block w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-medium text-slate-800"
+                    />
+                    <p className="text-xs text-slate-500 mt-1">Port 8080 (fixe pour ReceptionPro)</p>
+                  </div>
+                </div>
+                <div className="flex gap-3 mt-6">
+                  <button
+                    onClick={() => setShowServerConfig(false)}
+                    className="flex-1 py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-medium transition-colors"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    data-server-saved
+                    onClick={saveServerConfig}
+                    className="flex-1 py-2 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium transition-all flex items-center justify-center gap-2"
+                  >
+                    <Save size={16} />
+                    <span>Sauvegarder</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

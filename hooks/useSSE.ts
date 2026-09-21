@@ -1,17 +1,12 @@
 import { useEffect, useRef } from 'react';
 import { debounce } from '../utils/debounce';
+import { getApiBase } from '../services/api';
 
 interface SSEHandlers {
   onSessionsChanged?: (sessionId?: string) => void;
   onSessionScanned?: (sessionId: string) => void;
   onConfigChanged?: () => void;
   onRightsChanged?: () => void;
-}
-
-const API_BASE = import.meta.env.VITE_API_URL || '';
-
-function getAuthToken(): string | null {
-  return localStorage.getItem('auth_token');
 }
 
 export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs = 60000) {
@@ -25,7 +20,9 @@ export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs
   useEffect(() => {
     if (!token) return;
 
-    const es = new EventSource(`${API_BASE}/api/events?token=${token}`);
+    // Calculer l'URL dynamiquement à chaque connexion (rafraîchi quand server_ip change)
+    const apiBase = getApiBase();
+    const es = new EventSource(`${apiBase}/api/events?token=${token}`);
 
     es.addEventListener('sessions_changed', (e: MessageEvent) => {
       try {

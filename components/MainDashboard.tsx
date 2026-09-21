@@ -4,7 +4,6 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip,
 import { SessionMetadata } from '../types';
 import { useAuth } from '../AuthContext';
 import { WidgetRenderer } from './WidgetRenderer';
-import { QualityAdminPanel } from './QualityAdminPanel';
 import { api } from '../services/api';
 
 interface MainDashboardProps {
@@ -424,11 +423,6 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ sessions }) => {
                     </div>
                 )}
             </div>
-
-            {/* Quality Admin Panel (Liste Rouge) */}
-            {hasRight('manage_quality_red_list') && (
-                <QualityAdminPanel />
-            )}
         </div>
     );
 };

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Truck, PackageCheck, ArrowRight, ArrowLeftRight, LogOut, Settings } from 'lucide-react';
+import { Truck, PackageCheck, ArrowRight, ArrowLeftRight, LogOut, Settings, ClipboardList } from 'lucide-react';
 import { AppMode } from '../types';
 import { useAuth } from '../AuthContext';
 
@@ -55,6 +55,21 @@ export const ModeSelectionScreen: React.FC<Props> = ({ onSelectMode, user, onLog
           <h2 className="text-2xl font-bold text-slate-800 mb-2">Livraison</h2>
           <p className="text-slate-500 mb-6">Préparation des commandes clients, scan de sortie et expédition.</p>
           <div className="mt-auto px-6 py-2 bg-sky-50 text-sky-700 rounded-full text-sm font-bold flex items-center gap-2 group-hover:bg-sky-600 group-hover:text-white transition-colors">
+            Accéder au module <ArrowRight size={16} />
+          </div>
+        </button>
+
+        {/* Module Préparation */}
+        <button 
+          onClick={() => onSelectMode('PREPARATION')}
+          className={`group relative bg-white p-8 rounded-3xl shadow-lg border-2 border-transparent hover:border-violet-500 transition-all duration-300 flex flex-col items-center text-center hover:shadow-2xl hover:shadow-violet-100 ${hasRight('access_settings') ? '' : 'md:col-span-2'}`}
+        >
+          <div className="w-24 h-24 bg-violet-100 rounded-full flex items-center justify-center mb-6 group-hover:scale-110 transition-transform duration-300 flex-shrink-0">
+            <ClipboardList size={48} className="text-violet-600" />
+          </div>
+          <h2 className="text-2xl font-bold text-slate-800 mb-2">Préparation</h2>
+          <p className="text-slate-500 mb-6">Picking des ordres de fabrication, suivi des manquants et pointage haute précision.</p>
+          <div className="mt-auto px-6 py-2 bg-violet-50 text-violet-700 rounded-full text-sm font-bold flex items-center gap-2 group-hover:bg-violet-600 group-hover:text-white transition-colors">
             Accéder au module <ArrowRight size={16} />
           </div>
         </button>

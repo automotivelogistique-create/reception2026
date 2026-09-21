@@ -60,6 +60,7 @@ services:
       - "80:80"
     depends_on:
       - backend
+      - prep-backend
     restart: unless-stopped
     networks:
       receptionnet:
@@ -69,6 +70,35 @@ services:
         limits:
           cpus: '0.5'
           memory: 128M
+
+  prep-backend:
+    build:
+      context: ./preparation/backend
+      dockerfile: Dockerfile
+    container_name: logistique-prep
+    image: logistique/prep:latest
+    environment:
+      - PORT=3025
+      - DB_SERVER=postgres          # partage la base reception (logistique_db)
+      - DB_PORT=5432
+      - DB_USER=logistique
+      - DB_PASSWORD=logistique_pass
+      - DB_NAME=logistique_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      receptionnet:
+        ipv4_address: 172.22.0.30
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    restart: unless-stopped
 
   backup:
     image: postgres:16-alpine

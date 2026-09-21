@@ -1,4 +1,27 @@
-const API_BASE = import.meta.env.VITE_API_URL || '';
+// URL du serveur : IP/port stockés dans localStorage (port 8080 fixe) ou fallback
+export function getApiBase(): string {
+  const storedIp = localStorage.getItem('server_ip');
+  const storedPort = localStorage.getItem('server_port') || '8080';
+  if (storedIp) {
+    return `http://${storedIp}:${storedPort}`;
+  }
+  // Fallback pour dev ou première installation
+  return import.meta.env.VITE_API_URL || (typeof __PROD_API_URL__ !== 'undefined'
+    ? __PROD_API_URL__
+    : window.location.origin.replace(/^https?:\/\/[^\/]+/, 'http://').replace(/:\d+$/, `:${storedPort}`));
+}
+
+export function setServerConfig(ip: string, port: string) {
+  localStorage.setItem('server_ip', ip);
+  localStorage.setItem('server_port', port || '8080');
+}
+
+export function getServerConfig(): { ip: string; port: string } {
+  return {
+    ip: localStorage.getItem('server_ip') || '',
+    port: localStorage.getItem('server_port') || '8080',
+  };
+}
 
 function getHeaders(): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -11,7 +34,8 @@ async function request<T>(path: string, options: RequestInit = {}, retries = 2):
   const lastErr: Error[] = [];
   for (let attempt = 1; attempt <= retries; attempt++) {
     try {
-      const res = await fetch(`${API_BASE}${path}`, {
+      const apiBase = getApiBase();
+      const res = await fetch(`${apiBase}${path}`, {
         ...options,
         headers: { ...getHeaders(), ...options.headers },
       });

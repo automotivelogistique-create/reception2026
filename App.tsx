@@ -12,6 +12,8 @@ import { ConfigurationScreen } from './components/ConfigurationScreen';
 import { ReliquatReportPanel } from './components/ReliquatReportPanel';
 import { RedListInlinePanel } from './components/RedListInlinePanel';
 import { ReceptionWorkspace } from './components/ReceptionWorkspace';
+import { QualityAdminPanel } from './components/QualityAdminPanel';
+import { PreparationModule } from './preparation/PreparationModule';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { InvoiceItem, ScannedItem, ReconciliationStatus, Tab, SessionMetadata, AppMode, Article, Client, Supplier, Role, ReliquatLineDecision, QcProcedure, QualityRedListEntry } from './types';
 import { generateDiscrepancyReport } from './services/reportGenerator';
@@ -62,6 +64,7 @@ export default function App() {
   const [redListEntries, setRedListEntries] = useState<QualityRedListEntry[]>([]);
   const [redListRefreshKey, setRedListRefreshKey] = useState(0);
   const [showRedListPanel, setShowRedListPanel] = useState(false);
+  const [showQualityAdminPage, setShowQualityAdminPage] = useState(false);
   const redListFetched = useRef(false);
 
   const isDesktop = useMediaQuery('(min-width: 1024px)');
@@ -1054,8 +1057,43 @@ export default function App() {
       return <ModeSelectionScreen user={user} onSelectMode={handleSelectMode} onLogout={handleLogout} onOpenConfiguration={() => setShowConfiguration(true)} />;
   }
 
+  // -- RENDER: PREPARATION MODULE (OptiPick) --
+  if (appMode === 'PREPARATION') {
+    return (
+      <PreparationModule
+        platformUser={user}
+        platformRole={userRole}
+        onExit={() => setAppMode(null)}
+      />
+    );
+  }
+
   // -- RENDER: SESSION DASHBOARD (LIST) --
   if (!sessionMeta) {
+    if (showQualityAdminPage) {
+      return (
+        <div className="min-h-screen bg-slate-50 flex flex-col">
+          <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 shadow-sm z-20 relative">
+            <div className="flex items-center gap-2">
+              <div className={`${uiConfig.bgColor} p-1.5 rounded-lg`}>
+                <uiConfig.mainIcon size={20} className="text-white" />
+              </div>
+              <span className="font-bold text-lg text-slate-800">{uiConfig.headerTitle}</span>
+            </div>
+            <div className="flex items-center gap-3">
+              <button onClick={() => setShowQualityAdminPage(false)}
+                className="flex items-center gap-2 px-4 py-2 bg-white text-slate-700 border border-slate-200 rounded-xl font-bold text-sm hover:bg-slate-50 transition-colors">
+                <ArrowLeftRight size={16} /> Retour à l'accueil
+              </button>
+            </div>
+          </header>
+          <div className="flex-1 p-8 max-w-6xl mx-auto w-full">
+            <h1 className="text-2xl font-bold text-slate-900 mb-6">Gestion Liste Rouge Qualité</h1>
+            <QualityAdminPanel />
+          </div>
+        </div>
+      );
+    }
     return (
         <div className="min-h-screen bg-slate-50 flex flex-col">
             <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 shadow-sm z-20 relative">
@@ -1078,6 +1116,12 @@ export default function App() {
                         <button onClick={() => setShowThirdPartyModal(true)} className="flex items-center gap-2 text-slate-600 hover:text-sky-600 px-3 py-1.5 rounded-lg hover:bg-sky-50 transition-colors text-sm font-medium">
                             <Users size={18} />
                             <span className="hidden md:inline">{appMode === 'DELIVERY' ? 'Gérer Clients' : 'Gérer Fournisseurs'}</span>
+                        </button>
+                    )}
+                    {hasRight('manage_quality_red_list') && (
+                        <button onClick={() => setShowQualityAdminPage(true)} className="flex items-center gap-2 text-rose-600 hover:bg-rose-50 px-3 py-1.5 rounded-lg transition-colors text-sm font-medium">
+                            <ShieldAlert size={18} />
+                            <span className="hidden md:inline">Liste Rouge</span>
                         </button>
                     )}
 

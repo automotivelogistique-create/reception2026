@@ -5,9 +5,10 @@ import { useAuth } from '../AuthContext';
 import { api } from '../services/api';
 import { FormulaBuilder } from './FormulaBuilder';
 import { WidgetBuilder } from './WidgetBuilder';
+import { PreparationSettingsSection } from './PreparationSettingsSection';
 import { useToast } from '../components/Toast';
 
-type ConfigTab = 'Paramètres Système' | 'Droits d\'Accès' | 'Utilisateurs' | 'Gestion KPI';
+type ConfigTab = 'Paramètres Système' | 'Droits d\'Accès' | 'Utilisateurs' | 'Gestion KPI' | 'Préparation';
 
 interface ConfigurationScreenProps {
   rights: FeatureRight[];
@@ -108,6 +109,7 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
     'Gestion KPI': 'manage_kpis',
     'Paramètres Système': 'system_config',
     'Utilisateurs': 'manage_users',
+    'Préparation': 'access_settings',
   };
   const allowedTabs = (Object.keys(tabRights) as ConfigTab[]).filter(t => hasRight(tabRights[t]));
 
@@ -747,6 +749,18 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
 
                     {/* Widget Builder */}
                     <WidgetBuilder />
+                </div>
+            </section>
+        )}
+
+        {activeTab === 'Préparation' && hasRight('access_settings') && (
+            <section className="bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden">
+                <div className="p-6 border-b border-slate-100 flex items-center gap-2 bg-slate-50">
+                    <Settings size={20} className="text-indigo-600" />
+                    <h2 className="text-lg font-bold text-slate-800">Module de Préparation (OptiPick)</h2>
+                </div>
+                <div className="p-6">
+                    <PreparationSettingsSection platformRole={userRole} />
                 </div>
             </section>
         )}
