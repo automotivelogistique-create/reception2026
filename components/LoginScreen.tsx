@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Archive, Lock, User, ArrowRight, Shield, Settings, Save, X, Server, Wifi } from 'lucide-react';
-import { setServerConfig, getServerConfig, getAuthUser, setAuthToken, setAuthUser } from '../services/api';
+import { Archive, Lock, User, ArrowRight, Shield, Settings, Save, Server, Check, X, Eye, EyeOff } from 'lucide-react';
+import { setServerConfig, getServerConfig } from '../services/api';
 
 interface LoginScreenProps {
   onLogin: (username: string, password: string, role: string) => Promise<void>;
@@ -14,21 +14,33 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showServerConfig, setShowServerConfig] = useState(false);
   const [serverIp, setServerIp] = useState('');
-  const [serverPort] = useState('8080');
-  const [isConnected, setIsConnected] = useState(false);
+  const [serverPort, setServerPort] = useState('8080');
+  const [showPassword, setShowPassword] = useState(false);
 
+  // Pré-remplir depuis localStorage au chargement
   useEffect(() => {
     const config = getServerConfig();
     setServerIp(config.ip);
-    // Vérifier si déjà connecté
+    setServerPort(config.port || '8080');
+    // Auto-login si token existe déjà
     const token = localStorage.getItem('auth_token');
-    const user = getAuthUser();
-    if (token && user) {
-      setIsConnected(true);
-      setUsername(user.username);
-      setLoginRole(user.role || 'Administrateur');
+    if (token) {
+      checkExistingSession();
     }
   }, []);
+
+  const checkExistingSession = async () => {
+    try {
+      // Vérifier si le token est valide
+      const response = await fetch(`${getServerConfig().ip ? `http://${getServerConfig().ip}:${getServerConfig().port}` : window.location.origin}/api/config/`, {
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` }
+      });
+      if (response.ok) {
+        // Session valide - ne pas rester sur l'écran login
+        window.location.reload();
+      }
+    } catch { /* ignore */ }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,16 +51,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
         return;
     }
 
-    if (!serverIp.trim()) {
-        setError('Configurez l\'IP du serveur.');
-        return;
+    // Sauvegarder la config serveur si IP renseignée
+    if (serverIp) {
+      setServerConfig(serverIp.trim(), serverPort);
     }
 
-    setServerConfig(serverIp.trim(), serverPort);
     setIsSubmitting(true);
     try {
-        const result = await onLogin(username, password, loginRole);
-        setIsConnected(true);
+        await onLogin(username, password, loginRole);
     } catch (err: any) {
         setError(err.message || 'Identifiants incorrects');
     } finally {
@@ -56,34 +66,38 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
     }
   };
 
-  const connectAuto = async () => {
+  const saveServerConfig = () => {
     if (!serverIp.trim()) {
-        setError('Configurez l\'IP du serveur.');
+        setError('Veuillez entrer une adresse IP serveur.');
         return;
     }
     setServerConfig(serverIp.trim(), serverPort);
-    // Essayer les comptes par défaut
-    const defaultAccounts = [
-      { username: 'Admin', password: 'admin', role: 'Administrateur' },
-      { username: 'Superviseur', password: '1234', role: 'Superviseur' },
-      { username: 'Magasinier', password: '1234', role: 'Magasinier' },
-    ];
+    setShowServerConfig(false);
+    setError('');
+  };
 
-    setError('Tentative de connexion...');
-    for (const acc of defaultAccounts) {
-      try {
-        await onLogin(acc.username, acc.password, acc.role);
-        setUsername(acc.username);
-        setLoginRole(acc.role);
-        setIsConnected(true);
-        setError('Connecté avec le compte: ' + acc.username);
-        setTimeout(() => setError(''), 3000);
-        return;
-      } catch {
-        continue;
-      }
+  const defaultLogin = () => {
+    setUsername('Admin');
+    setPassword('admin');
+    setLoginRole('Administrateur');
+  };
+
+  const quickConnect = async (u: string, p: string, r: string) => {
+    if (serverIp) {
+      setServerConfig(serverIp.trim(), serverPort);
     }
-    setError('Aucun compte par défaut ne fonctionne. Veuillez vérifier l\'IP serveur.');
+    setUsername(u);
+    setPassword(p);
+    setLoginRole(r);
+    setIsSubmitting(true);
+    setError('');
+    try {
+      await onLogin(u, p, r);
+    } catch (err: any) {
+      setError(err.message || 'Connexion échouée');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -96,7 +110,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
             </div>
             <h1 className="text-2xl font-bold text-white">ReceptionPro</h1>
             <p className="text-slate-400 text-sm mt-2">
-                Pointage & Control Qualite
+                Pointage & Controle Qualite
             </p>
           </div>
           <div className="absolute -top-10 -right-10 w-32 h-32 bg-indigo-500/20 rounded-full blur-2xl"></div>
@@ -110,40 +124,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
         </div>
 
         <div className="p-8">
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Bouton insertion IP serveur */}
-            <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase mb-1 flex items-center gap-2">
-                  Serveur
-                  <button
-                    type="button"
-                    onClick={() => setShowServerConfig(true)}
-                    className="p-1 hover:bg-slate-200 rounded transition-colors"
-                  >
-                    <Settings size={14} />
-                  </button>
-                </label>
-                <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
-                        <Server size={18} />
-                    </div>
-                    <input
-                        type="text"
-                        value={serverIp}
-                        onChange={(e) => setServerIp(e.target.value)}
-                        placeholder="IP serveur (ex: 10.0.0.188)"
-                        className="block w-full pl-10 pr-3 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-medium text-slate-800"
-                        onFocus={(e) => e.target.select()}
-                    />
-                </div>
-                {serverIp && (
-                  <div className="mt-1 text-xs text-green-600 flex items-center gap-1">
-                    <Wifi size={12} />
-                    <span>Serveur: http://{serverIp}:{serverPort}</span>
-                  </div>
-                )}
-            </div>
+          {/* Bouton Config serveur visible en haut */}
+          <div className="mb-4">
+            <button
+              type="button"
+              onClick={() => setShowServerConfig(true)}
+              className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-medium transition-all flex items-center justify-center gap-2 border border-slate-200"
+            >
+              <Server size={16} />
+              <span>Configurer le serveur</span>
+              {serverIp && <span className="text-xs bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-full">{serverIp}:{serverPort}</span>}
+              {!serverIp && <span className="text-xs text-slate-400">Configurer avant de se connecter</span>}
+            </button>
+          </div>
 
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Identifiant</label>
                 <div className="relative">
@@ -167,12 +162,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                         <Lock size={18} />
                     </div>
                     <input
-                        type="password"
+                        type={showPassword ? "text" : "password"}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        className="block w-full pl-10 pr-3 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all font-medium text-slate-800"
+                        className="block w-full pl-10 pr-10 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all font-medium text-slate-800"
                         placeholder="••••••••"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                    >
+                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
                 </div>
             </div>
              <div>
@@ -194,62 +196,49 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
             </div>
 
             {error && (
-              <div className={`p-3 text-sm rounded-lg font-medium border flex items-center justify-center ${
-                error.includes('Connecté') || error.includes('success') 
-                  ? 'bg-green-50 text-green-600 border-green-100' 
-                  : 'bg-rose-50 text-rose-600 border-rose-100'
-              }`}>
+              <div className="p-3 bg-rose-50 text-rose-600 text-sm rounded-lg font-medium border border-rose-100 flex items-center justify-center">
                 {error}
               </div>
             )}
 
             <button
               type="submit"
-              disabled={isSubmitting || !serverIp.trim()}
+              disabled={isSubmitting}
               className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold shadow-lg shadow-indigo-200 transition-all flex items-center justify-center gap-2 mt-4 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSubmitting ? (
                 <span>Connexion en cours...</span>
               ) : (
                 <>
-                  <span>{isConnected ? 'Reconnexion' : 'Connexion'}</span>
+                  <span>Connexion</span>
                   <ArrowRight size={18} />
                 </>
               )}
             </button>
 
-            {/* Bouton connexion admin par défaut */}
+            {/* Bouton admin par défaut */}
             <button
               type="button"
-              onClick={() => { setUsername('Admin'); setPassword('admin'); setLoginRole('Administrateur'); }}
+              onClick={defaultLogin}
               className="w-full py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-medium transition-all flex items-center justify-center gap-2 mt-2 border border-slate-200"
             >
               <Shield size={16} />
-              <span>Connexion Admin (Admin / admin)</span>
-            </button>
-
-            {/* Bouton connexion auto (essaye tous les comptes) */}
-            <button
-              type="button"
-              onClick={connectAuto}
-              disabled={!serverIp.trim() || isSubmitting}
-              className="w-full py-2 px-4 bg-emerald-100 hover:bg-emerald-200 text-emerald-800 rounded-xl font-medium transition-all flex items-center justify-center gap-2 mt-2 border border-emerald-200 disabled:opacity-50"
-            >
-              <Wifi size={16} />
-              <span>Connexion auto (essaye Admin/Superviseur/Magasinier)</span>
+              <span>Connexion Admin (Admin / admin / Administrateur)</span>
             </button>
 
             {error && error.includes('fetch') && (
               <div className="mt-2 p-3 bg-amber-50 text-amber-800 text-sm rounded-lg border border-amber-200">
                 <p className="font-semibold">Serveur inaccessible</p>
                 <p>Vérifiez que le serveur est démarré sur:</p>
-                <code className="font-mono bg-amber-100 px-1 rounded">http://{serverIp || 'IP_SERVITEUR'}:{serverPort}</code>
+                <code className="font-mono bg-amber-100 px-1 rounded">
+                  {serverIp ? `http://${serverIp}:${serverPort}` : 'http://[IP_SERVEUR]:8080'}
+                </code>
               </div>
             )}
           </form>
         </div>
 
-        {/* Modal Configuration serveur - Simplifiée */}
+        {/* Modal Configuration serveur */}
         {showServerConfig && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
             <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
@@ -257,7 +246,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
                     <Server size={20} />
-                    Adresse serveur
+                    Configuration du serveur
                   </h2>
                   <button
                     onClick={() => setShowServerConfig(false)}
@@ -268,31 +257,40 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                 </div>
                 <div className="space-y-4">
                   <div>
-                    <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Adresse IP</label>
+                    <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Adresse IP du serveur</label>
                     <input
                       type="text"
                       value={serverIp}
                       onChange={(e) => setServerIp(e.target.value)}
                       placeholder="ex: 10.0.0.188"
-                      className="block w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 font-medium text-slate-800"
-                      autoFocus
+                      className="block w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-medium text-slate-800"
                     />
-                    <p className="text-xs text-slate-500 mt-1">Port: 8080 (fixe)</p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Port</label>
+                    <input
+                      type="text"
+                      value={serverPort}
+                      onChange={(e) => setServerPort(e.target.value)}
+                      className="block w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-medium text-slate-800"
+                      readOnly
+                    />
+                    <p className="text-xs text-slate-500 mt-1">Port 8080 (fixe pour ReceptionPro)</p>
                   </div>
                 </div>
                 <div className="flex gap-3 mt-6">
                   <button
                     onClick={() => setShowServerConfig(false)}
-                    className="flex-1 py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-medium"
+                    className="flex-1 py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-medium transition-colors"
                   >
                     Annuler
                   </button>
                   <button
-                    onClick={() => { setServerConfig(serverIp.trim(), serverPort); setShowServerConfig(false); }}
-                    className="flex-1 py-2 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium flex items-center justify-center gap-2"
+                    onClick={saveServerConfig}
+                    className="flex-1 py-2 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium transition-all flex items-center justify-center gap-2"
                   >
                     <Save size={16} />
-                    <span>OK</span>
+                    <span>Sauvegarder</span>
                   </button>
                 </div>
               </div>
