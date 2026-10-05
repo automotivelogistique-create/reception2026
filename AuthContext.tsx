@@ -130,8 +130,26 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         fetchRights();
         fetchSystemConfig();
       }
+    } else {
+      // APK: auto-login Admin/admin si pas de token (compte par défaut)
+      attemptAutoLogin();
     }
   }, []);
+
+  const attemptAutoLogin = async () => {
+    try {
+      const response = await api.auth.login('Admin', 'admin');
+      setAuthToken(response.token);
+      setToken(response.token);
+      setUser(response.user.username);
+      setUserRole(response.user.role as Role);
+      localStorage.setItem('auth_user', JSON.stringify(response.user));
+      await Promise.all([fetchUsers(), fetchRights(), fetchSystemConfig()]);
+    } catch (err) {
+      // Silencieux — l'utilisateur peut se logger manuellement
+      console.error('Auto-login Admin échoué - serveur inaccessible ?');
+    }
+  };
 
   // SSE real-time sync + safety polling (15s fallback)
   useSSE({

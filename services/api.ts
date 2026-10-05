@@ -12,10 +12,6 @@ export function getApiBase(): string {
     : window.location.origin.replace(/^https?:\/\/[^\/]+/, 'http://').replace(/:\d+$/, `:${storedPort}`));
 }
 
-// Token JWT injecté pour l'APK (compte Admin par défaut)
-// Généré avec JWT_SECRET = "apk-release-optipick-2026-secret-key"
-export const APK_ADMIN_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE3OTk5OTk5OTksImlhdCI6MTc2MTE5NjAwMCwic3ViIjoiAdminIiwicm9sZSI6IkFkbWluaXN0cmF0ZXVyZSJ9.SflKxwRJSMeKKF2rT4fFfyDqOl6wK6a4m5Vq4q7n3kY";
-
 export function setServerConfig(ip: string, port: string) {
   localStorage.setItem('server_ip', ip);
   localStorage.setItem('server_port', port || '8080');
