@@ -99,3 +99,5 @@ export const ModeSelectionScreen: React.FC<Props> = ({ onSelectMode, user, onLog
     </div>
   );
 };
+
+export default ModeSelectionScreen;

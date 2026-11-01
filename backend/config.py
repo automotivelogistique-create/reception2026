@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     jwt_expires_minutes: int = 60
     port: int = 8000
     log_level: str = "info"
-    cors_origins: list[str] = ["http://localhost:3000", "http://localhost:8080", "http://127.0.0.1:3000", "http://127.0.0.1:8080"]
+    cors_origins: list[str] = ["http://localhost:3000", "http://localhost:8080", "http://127.0.0.1:3000", "http://127.0.0.1:8080", "http://192.168.100.107:8080"]
 
     class Config:
         env_file = ".env"

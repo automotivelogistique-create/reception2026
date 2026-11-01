@@ -1,0 +1,7 @@
+﻿docker-compose : grep: bad regex 'addEventListener.{0,800}': Invalid contents of {}
+Au caractère Ligne:1 : 1
++ docker-compose exec nginx sh -c "grep -oE 'addEventListener.{0,800}'  ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (grep: bad regex... contents of {}:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, ReactNode, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, ReactNode, useEffect, useRef, useCallback } from 'react';
 import { FeatureRight, DEFAULT_RIGHTS, Role, UserConfig, SystemConfig } from './types';
 import { api, setAuthToken, clearAuthToken, getAuthToken } from './services/api';
 import { useSSE } from './hooks/useSSE';
@@ -28,9 +28,23 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<string | null>(null);
+  const [user, setUser] = useState<string | null>(() => {
+    try {
+      const stored = localStorage.getItem('auth_user');
+      return stored ? JSON.parse(stored).username : null;
+    } catch {
+      return null;
+    }
+  });
   const [token, setToken] = useState<string | null>(getAuthToken());
-  const [userRole, setUserRole] = useState<Role>('Magasinier');
+  const [userRole, setUserRole] = useState<Role>(() => {
+    try {
+      const stored = localStorage.getItem('auth_user');
+      return stored ? (JSON.parse(stored).role as Role) : 'Magasinier';
+    } catch {
+      return 'Magasinier';
+    }
+  });
   const [rights, setRights] = useState<FeatureRight[]>(DEFAULT_RIGHTS);
   const [users, setUsers] = useState<UserConfig[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -56,15 +70,25 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   rightsRef.current = rights;
   const systemConfigRef = useRef(systemConfig);
   systemConfigRef.current = systemConfig;
+  const isFetchingRightsRef = useRef(false);
+  const isFetchingConfigRef = useRef(false);
+  const isFetchingUsersRef = useRef(false);
+  const lastRightsRef = useRef<string | null>(null);
+  const lastConfigRef = useRef<string | null>(null);
+  const lastUsersRef = useRef<string | null>(null);
 
   useEffect(() => {
     localStorage.setItem('systemConfig', JSON.stringify(systemConfig));
   }, [systemConfig]);
 
   const fetchRights = async () => {
+    if (isFetchingRightsRef.current) return;
+    isFetchingRightsRef.current = true;
     try {
       const rightsList = await api.config.getRights();
-      if (rightsList.length > 0) {
+      const serialized = JSON.stringify(rightsList);
+      if (serialized !== lastRightsRef.current) {
+        lastRightsRef.current = serialized;
         setRights(rightsList.map(r => ({
           id: r.id,
           name: r.name,
@@ -73,17 +97,27 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
     } catch (err) {
       console.error('Failed to fetch rights:', err);
+    } finally {
+      isFetchingRightsRef.current = false;
     }
   };
 
   const fetchSystemConfig = async () => {
+    if (isFetchingConfigRef.current) return;
+    isFetchingConfigRef.current = true;
     try {
       const configData = await api.config.get();
       if (configData.system && typeof configData.system === 'object') {
-        setSystemConfig(prev => ({ ...prev, ...configData.system }));
+        const serialized = JSON.stringify(configData.system);
+        if (serialized !== lastConfigRef.current) {
+          lastConfigRef.current = serialized;
+          setSystemConfig(prev => ({ ...prev, ...configData.system }));
+        }
       }
     } catch (err) {
       console.error('Failed to fetch system config:', err);
+    } finally {
+      isFetchingConfigRef.current = false;
     }
   };
 
@@ -130,39 +164,49 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         fetchRights();
         fetchSystemConfig();
       }
-    } else {
-      // APK: auto-login Admin/admin si pas de token (compte par défaut)
-      attemptAutoLogin();
     }
   }, []);
 
-  const attemptAutoLogin = async () => {
-    try {
-      const response = await api.auth.login('Admin', 'admin');
-      setAuthToken(response.token);
-      setToken(response.token);
-      setUser(response.user.username);
-      setUserRole(response.user.role as Role);
-      localStorage.setItem('auth_user', JSON.stringify(response.user));
-      await Promise.all([fetchUsers(), fetchRights(), fetchSystemConfig()]);
-    } catch (err) {
-      // Silencieux — l'utilisateur peut se logger manuellement
-      console.error('Auto-login Admin échoué - serveur inaccessible ?');
-    }
-  };
+  const logout = useCallback(() => {
+    clearAuthToken();
+    setToken(null);
+    localStorage.removeItem('auth_user');
+    setUser(null);
+    setUserRole('Magasinier');
+  }, []);
 
-  // SSE real-time sync + safety polling (15s fallback)
+  // SSE real-time sync avec debounce pour propager config et droits sans rafale
+  const debouncedFetchConfig = useRef(debounce(fetchSystemConfig, 1000));
+  const debouncedFetchRights = useRef(debounce(fetchRights, 1000));
+
   useSSE({
-    onConfigChanged: fetchSystemConfig,
-    onRightsChanged: fetchRights,
-  }, token, 15000);
+    onConfigChanged: () => debouncedFetchConfig.current(),
+    onRightsChanged: () => debouncedFetchRights.current(),
+  }, token, 60000);
+
+  // Écoute de l'événement d'expiration de session émis par services/api.ts (code 401)
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      logout();
+    };
+    window.addEventListener('auth:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
+  }, [logout]);
 
   const fetchUsers = async () => {
+    if (isFetchingUsersRef.current) return;
+    isFetchingUsersRef.current = true;
     try {
       const userList = await api.users.list();
-      setUsers(userList.map(u => ({ id: u.id, username: u.username, role: u.role })));
+      const serialized = JSON.stringify(userList);
+      if (serialized !== lastUsersRef.current) {
+        lastUsersRef.current = serialized;
+        setUsers(userList.map(u => ({ id: u.id, username: u.username, role: u.role })));
+      }
     } catch (err) {
       console.error('Failed to fetch users:', err);
+    } finally {
+      isFetchingUsersRef.current = false;
     }
   };
 
@@ -184,14 +228,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const logout = () => {
-    clearAuthToken();
-    setToken(null);
-    localStorage.removeItem('auth_user');
-    setUser(null);
-    setUserRole('Magasinier');
   };
 
   const generateReference = async () => {
@@ -246,3 +282,10 @@ export const useAuth = () => {
   }
   return context;
 };
+
+
+
+
+
+
+

@@ -117,3 +117,5 @@ export const ThirdPartyModal: React.FC<Props> = ({ type, onSave, onClose, existi
     </div>
   );
 };
+
+export default ThirdPartyModal;

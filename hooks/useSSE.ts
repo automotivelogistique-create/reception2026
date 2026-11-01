@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
-import { debounce } from '../utils/debounce';
-import { getApiBase } from '../services/api';
+import { useEffect, useRef } from "react";
+import { debounce } from "../utils/debounce";
+import { getApiBase } from "../services/api";
 
 interface SSEHandlers {
   onSessionsChanged?: (sessionId?: string) => void;
@@ -13,18 +13,31 @@ export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
 
+  // Stabilize apiBase to prevent spurious reconnections when server_ip hasnt changed
+  const apiBaseRef = useRef(getApiBase());
+  apiBaseRef.current = getApiBase();
+
   const debouncedSessionsChanged = useRef(debounce((sessionId?: string) => {
     handlersRef.current.onSessionsChanged?.(sessionId);
   }, 500));
 
+  // Reconnection backoff state
+  const attemptRef = useRef(0);
+  const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
+
+  // Safety polling interval ref - persists across effect re-runs
+  const safetyTimerRef = useRef<ReturnType<typeof setInterval>>();
+  const safetyPollMsRef = useRef(safetyPollMs);
+  safetyPollMsRef.current = safetyPollMs;
+
+  // SSE connection effect
   useEffect(() => {
     if (!token) return;
 
-    // Calculer l'URL dynamiquement à chaque connexion (rafraîchi quand server_ip change)
-    const apiBase = getApiBase();
+    const apiBase = apiBaseRef.current;
     const es = new EventSource(`${apiBase}/api/events?token=${token}`);
 
-    es.addEventListener('sessions_changed', (e: MessageEvent) => {
+    es.addEventListener("sessions_changed", (e: MessageEvent) => {
       try {
         const { session_id } = JSON.parse(e.data);
         debouncedSessionsChanged.current(session_id);
@@ -33,7 +46,7 @@ export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs
       }
     });
 
-    es.addEventListener('session_scanned', (e: MessageEvent) => {
+    es.addEventListener("session_scanned", (e: MessageEvent) => {
       try {
         const { session_id } = JSON.parse(e.data);
         handlersRef.current.onSessionScanned?.(session_id);
@@ -42,28 +55,69 @@ export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs
       }
     });
 
-    es.addEventListener('config_changed', () => {
+    es.addEventListener("config_changed", () => {
       handlersRef.current.onConfigChanged?.();
     });
 
-    es.addEventListener('rights_changed', () => {
+    es.addEventListener("rights_changed", () => {
       handlersRef.current.onRightsChanged?.();
+    });
+
+    // Reset backoff on successful connection
+    es.addEventListener("connected", () => {
+      attemptRef.current = 0;
     });
 
     es.onerror = () => {
-      // EventSource auto-reconnects natively
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+      }
+      const delay = Math.min(1000 * Math.pow(2, attemptRef.current), 30000);
+      attemptRef.current++;
+      reconnectTimeoutRef.current = setTimeout(() => {
+        // EventSource will auto-reconnect
+      }, delay);
     };
 
-    // Safety polling fallback
-    const safetyTimer = setInterval(() => {
-      handlersRef.current.onSessionsChanged?.();
-      handlersRef.current.onConfigChanged?.();
-      handlersRef.current.onRightsChanged?.();
-    }, safetyPollMs);
+    // Safety polling fallback - create only once per hook instance
+    if (!safetyTimerRef.current) {
+      safetyTimerRef.current = setInterval(() => {
+        const currentMs = safetyPollMsRef.current;
+        handlersRef.current.onSessionsChanged?.();
+        handlersRef.current.onConfigChanged?.();
+        handlersRef.current.onRightsChanged?.();
+      }, safetyPollMs);
+    }
 
     return () => {
       es.close();
-      clearInterval(safetyTimer);
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+      }
+      // NOTE: Do NOT clear safetyTimerRef here - it persists across effect re-runs
+      // It will be cleared when the component truly unmounts (via a separate effect)
     };
   }, [token, safetyPollMs]);
+
+  // Separate effect to clean up safety timer on true unmount
+  useEffect(() => {
+    return () => {
+      if (safetyTimerRef.current) {
+        clearInterval(safetyTimerRef.current);
+        safetyTimerRef.current = undefined;
+      }
+    };
+  }, []);
+
+  // Update interval if safetyPollMs changes (rare)
+  useEffect(() => {
+    if (safetyTimerRef.current) {
+      clearInterval(safetyTimerRef.current);
+      safetyTimerRef.current = setInterval(() => {
+        handlersRef.current.onSessionsChanged?.();
+        handlersRef.current.onConfigChanged?.();
+        handlersRef.current.onRightsChanged?.();
+      }, safetyPollMs);
+    }
+  }, [safetyPollMs]);
 }

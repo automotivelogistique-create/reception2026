@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Header } from './components/Header';
 import { ImportModal } from './components/ImportModal';
 import { CreateOrderModal } from './components/CreateOrderModal';
@@ -47,10 +47,14 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
     const stored = typeof window !== 'undefined' ? localStorage.getItem('optipick_server_url') : null;
     return defaultServerUrl || envDefault || stored || 'http://localhost:3025';
   });
-  // apiBaseUrl ajoute automatiquement /api pour les URLs personnalisées (APK mobile)
-  const apiBaseUrl = serverUrl.startsWith('http')
-    ? `${serverUrl.replace(/\/+$/, '')}/api`
-    : serverUrl;
+  // apiBaseUrl ajoute automatiquement /api pour les URLs personnalis�es (APK mobile)
+  // useMemo + useRef pour stabiliser l'URL SSE et �viter les reconnexions parasites
+  const apiBaseUrl = useMemo(() =>
+    serverUrl.startsWith('http') ? `${serverUrl.replace(/\/+$/, '')}/api` : serverUrl
+  , [serverUrl]);
+  const apiBaseUrlRef = useRef(apiBaseUrl);
+  apiBaseUrlRef.current = apiBaseUrl;
+
   const [isAuthenticated, setIsAuthenticated] = useState(!!platformUser);
   const [currentUser, setCurrentUser] = useState<User | null>(() => platformUser ? {
     id: `platform-${platformUser}`,
@@ -90,13 +94,19 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
   const hasPushedInitialSettings = React.useRef(false);
   const saveIgnoredRef = React.useRef(false);
   const lastLocalSaveTimestamp = React.useRef<Record<string, number>>({});
+  const currentUserRef = React.useRef(currentUser);
+  currentUserRef.current = currentUser;
+  const fallbackTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+  const sseErrorTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = React.useRef(true);
+  const syncInProgressRef = React.useRef(false);
 
   // Adopte l'utilisateur OptiPick existant (si son username correspond à celui
   // de la plateforme) dès que la liste des utilisateurs est chargée.
   useEffect(() => {
     if (platformUser && users.length > 0) {
       const match = users.find(u => u.username.toLowerCase() === platformUser.toLowerCase());
-      if (match) {
+      if (match && currentUserRef.current?.id !== match.id) {
         setCurrentUser(match);
         localStorage.setItem('optipick_session', JSON.stringify(match));
       }
@@ -125,7 +135,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
               return { ...newOrder, ...localOrder, timer: newOrder.timer };
             }
             // Preserve local timer ONLY if this user is the one operating this order
-            const isCurrentUserOperating = currentUser && localOrder.assignedToUserId === currentUser.id;
+            const isCurrentUserOperating = currentUserRef.current && localOrder.assignedToUserId === currentUserRef.current.id;
             const isLocallyActive = localOrder.timer.status === 'running' || localOrder.timer.status === 'paused';
             if (isCurrentUserOperating && isLocallyActive) {
               return { ...newOrder, timer: localOrder.timer };
@@ -145,7 +155,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
         });
         if (data.settings && Object.keys(data.settings).length > 0) {
           setGlobalSettings(prev => ({ ...prev, ...data.settings }));
-        } else if (currentUser?.role === 'admin' && !hasPushedInitialSettings.current) {
+        } else if (currentUserRef.current?.role === 'admin' && !hasPushedInitialSettings.current) {
           // Si le serveur est vide (première install ou reset) et que je suis admin avec des settings locaux, je les pousse.
           // Avoid infinite loops by checking ref
           console.log("Auto-pushing local settings to server...");
@@ -165,10 +175,10 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
 
         setUsers(data.users);
         // 4. Sync current user preferences from server
-        if (currentUser && data.users) {
-          const serverUser = data.users.find((u: any) => u.id === currentUser.id);
+        if (currentUserRef.current && data.users) {
+          const serverUser = data.users.find((u: any) => u.id === currentUserRef.current.id);
           if (serverUser && serverUser.preferences) {
-            const merged = { ...currentUser, preferences: { ...serverUser.preferences } };
+            const merged = { ...currentUserRef.current, preferences: { ...serverUser.preferences } };
             setCurrentUser(merged);
             localStorage.setItem('optipick_session', JSON.stringify(merged));
           }
@@ -178,7 +188,18 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
     } catch (e) {
       console.warn("Backend local injoignable, passage en mode lecture seule.");
     }
-  }, [currentUser, selectedOrderId, serverUrl]); // Removed globalSettings to prevent infinite loops
+  }, [serverUrl]); // Removed currentUser (use currentUserRef), selectedOrderId (display-only)
+
+  const syncFromBackendRef = React.useRef(syncFromBackend);
+  syncFromBackendRef.current = syncFromBackend;
+
+  useEffect(() => {
+    if (!mountedRef.current || syncInProgressRef.current) return;
+    syncInProgressRef.current = true;
+    syncFromBackendRef.current().finally(() => { syncInProgressRef.current = false; }).catch(e => 
+      console.error('[SYNC] init failed', { error: e.message, stack: e.stack })
+    );
+  }, []);
 
   // Initial Load of Session
   useEffect(() => {
@@ -226,26 +247,28 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
     return () => clearTimeout(timer);
   }, [ignoredMaterials]);
 
-  useEffect(() => {
-    // Polling Logic - Optimized to 3 seconds for better performance
-    syncFromBackend();
-    const pollInterval = setInterval(syncFromBackend, 3000);
-    return () => clearInterval(pollInterval);
-  }, [syncFromBackend]);
-
   // === SSE (Server-Sent Events) for real-time sync ===
   useEffect(() => {
-    const events = new EventSource(`${apiBaseUrl}/events`);
+    mountedRef.current = true;
+
+    const events = new EventSource(`${apiBaseUrlRef.current}/events`);
 
     events.addEventListener('connected', () => {
+      if (!mountedRef.current) return;
       setIsRealtimeSynced(true);
+      if (fallbackTimerRef.current) { clearInterval(fallbackTimerRef.current); fallbackTimerRef.current = null; }
+      if (sseErrorTimeoutRef.current) { clearTimeout(sseErrorTimeoutRef.current); sseErrorTimeoutRef.current = null; }
     });
 
     events.addEventListener('heartbeat', () => {
+      if (!mountedRef.current) return;
       setIsRealtimeSynced(true);
+      if (fallbackTimerRef.current) { clearInterval(fallbackTimerRef.current); fallbackTimerRef.current = null; }
+      if (sseErrorTimeoutRef.current) { clearTimeout(sseErrorTimeoutRef.current); sseErrorTimeoutRef.current = null; }
     });
 
     events.addEventListener('orders', (e) => {
+      if (!mountedRef.current) return;
       try {
         const data = JSON.parse(e.data);
         setLastEventTs(Date.now());
@@ -255,8 +278,8 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
             const backendOrders = data.orders.map((newOrder: ManufacturingOrder) => {
               const localOrder = prevOrders.find(o => o.id === newOrder.id);
               if (!localOrder) return newOrder;
-              // Preserve local timer ONLY if this user is the one operating this order
-              const isCurrentUserOperating = currentUser && localOrder.assignedToUserId === currentUser.id;
+              const cu = currentUserRef.current;
+              const isCurrentUserOperating = cu && localOrder.assignedToUserId === cu.id;
               const isLocallyActive = localOrder.timer && (localOrder.timer.status === 'running' || localOrder.timer.status === 'paused');
               if (isCurrentUserOperating && isLocallyActive) return { ...newOrder, timer: localOrder.timer };
               if (isCurrentUserOperating && localOrder.assignedToUserId !== newOrder.assignedToUserId) {
@@ -275,6 +298,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
     });
 
     events.addEventListener('users', (e) => {
+      if (!mountedRef.current) return;
       try {
         const data = JSON.parse(e.data);
         setLastEventTs(Date.now());
@@ -283,6 +307,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
     });
 
     events.addEventListener('messages', (e) => {
+      if (!mountedRef.current) return;
       try {
         const data = JSON.parse(e.data);
         setLastEventTs(Date.now());
@@ -291,6 +316,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
     });
 
     events.addEventListener('settings', (e) => {
+      if (!mountedRef.current) return;
       try {
         const data = JSON.parse(e.data);
         setLastEventTs(Date.now());
@@ -299,6 +325,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
     });
 
     events.addEventListener('ignored-materials', (e) => {
+      if (!mountedRef.current) return;
       try {
         const data = JSON.parse(e.data);
         setLastEventTs(Date.now());
@@ -307,13 +334,43 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
       } catch (err) { console.warn('SSE ignored-materials error:', err); }
     });
 
+    events.addEventListener('permissions', (e) => {
+      if (!mountedRef.current) return;
+      try {
+        const data = JSON.parse(e.data);
+        setLastEventTs(Date.now());
+        if (data && data.permissions) setPermissions(data.permissions);
+      } catch (err) { console.warn('SSE permissions error:', err); }
+    });
+
     events.onerror = () => {
+      if (!mountedRef.current) return;
       setIsRealtimeSynced(false);
-      console.warn('SSE connection lost, fallback to polling');
+      if (sseErrorTimeoutRef.current) { clearTimeout(sseErrorTimeoutRef.current); sseErrorTimeoutRef.current = null; }
+      sseErrorTimeoutRef.current = setTimeout(() => {
+        if (!mountedRef.current) return;
+        console.warn('SSE connection lost, enabling fallback polling (30s)');
+        if (!fallbackTimerRef.current) {
+          fallbackTimerRef.current = setInterval(() => {
+            if (!mountedRef.current || syncInProgressRef.current) return;
+            syncInProgressRef.current = true;
+            syncFromBackendRef.current().finally(() => { syncInProgressRef.current = false; }).catch(e => 
+              console.error('[SYNC] fallback failed', { error: e.message })
+            );
+          }, 30000);
+        }
+      }, 15000); // 15s debounce before enabling fallback polling
     };
 
-    return () => events.close();
-  }, [serverUrl, currentUser]);
+    return () => {
+      mountedRef.current = false;
+      events.close();
+      if (fallbackTimerRef.current) clearInterval(fallbackTimerRef.current);
+      if (sseErrorTimeoutRef.current) clearTimeout(sseErrorTimeoutRef.current);
+      fallbackTimerRef.current = null;
+      sseErrorTimeoutRef.current = null;
+    };
+  }, [apiBaseUrl]);
 
   const saveOrderToBackend = async (order: ManufacturingOrder, retries = 3) => {
     // Enregistrer le timestamp AVANT la tentative de sauvegarde pour protéger
@@ -882,3 +939,14 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
     </div>
   );
 };
+
+export default PreparationModule;
+
+
+
+
+
+
+
+
+

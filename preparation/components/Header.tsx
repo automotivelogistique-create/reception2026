@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { Package, FileUp, ClipboardList, AlertTriangle, LayoutDashboard, Settings as SettingsIcon, Shield, LogOut, User as UserIcon, Plus, FilePlus, BarChart3, MessageSquare, Ban, Menu, X, Wifi, Activity } from 'lucide-react';
+import { ManufacturingOrder, Message, User } from '../types';
 
 interface RealtimeBadgeProps {
   isRealtimeSynced: boolean;

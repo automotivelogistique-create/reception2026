@@ -5,13 +5,14 @@ import { SessionMetadata } from '../types';
 import { useAuth } from '../AuthContext';
 import { WidgetRenderer } from './WidgetRenderer';
 import { api } from '../services/api';
+import { useSSE } from '../hooks/useSSE';
 
 interface MainDashboardProps {
     sessions: SessionMetadata[];
 }
 
 export const MainDashboard: React.FC<MainDashboardProps> = ({ sessions }) => {
-    const { systemConfig, hasRight } = useAuth();
+    const { systemConfig, hasRight, token } = useAuth();
     const [periodFilter, setPeriodFilter] = useState<string>('ALL');
     const [startDate, setStartDate] = useState<string>('');
     const [endDate, setEndDate] = useState<string>('');
@@ -36,11 +37,11 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ sessions }) => {
       fetchDashboard();
     }, []);
 
-    // Poll dashboard every 15s
-    useEffect(() => {
-      const interval = setInterval(fetchDashboard, 15000);
-      return () => clearInterval(interval);
-    }, []);
+    // Use SSE for real-time updates instead of 15s polling
+    useSSE({
+      onSessionsChanged: fetchDashboard,
+      onConfigChanged: fetchDashboard,
+    }, token, 60000);
 
     const sessionsList = useMemo(() => {
       if (dashboardData?.sessions_summary) {
@@ -426,3 +427,5 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ sessions }) => {
         </div>
     );
 };
+
+export default MainDashboard;

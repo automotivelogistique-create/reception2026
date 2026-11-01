@@ -22,6 +22,9 @@ export default defineConfig(({ mode }) => {
       define: {
         __PROD_API_URL__: JSON.stringify(prodApiUrl),
       },
+      build: {
+        sourcemap: true,
+      },
       plugins: [react()],
       resolve: {
         alias: {

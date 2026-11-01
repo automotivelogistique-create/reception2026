@@ -96,11 +96,13 @@ const sseBroadcast = async (event: string) => {
 };
 
 app.get('/api/events', (req, res) => {
+  console.log(`SSE request from ${req.ip}, origin: ${req.headers.origin||'none'}, accept: ${req.headers['accept']||'none'}, url: ${req.url}`);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache',
+    'Cache-Control': 'no-cache, no-store, must-revalidate',
     Connection: 'keep-alive',
-    'Access-Control-Allow-Origin': '*'
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Credentials': 'true'
   });
 
   const clientId = sseNextId++;
@@ -113,7 +115,7 @@ app.get('/api/events', (req, res) => {
 
   // Keepalive every 30s
   const keepalive = setInterval(() => {
-    try { sseSend(res, 'heartbeat', { time: Date.now() }); } catch (e) { clearInterval(keepalive); }
+    try { sseSend(res, 'heartbeat', { time: Date.now() }); } catch (e) { console.error('SSE heartbeat error:', e); clearInterval(keepalive); }
   }, 30000);
 
   req.on('close', () => {

@@ -1,5 +1,10 @@
 import './index.css';
-import React from 'react';
+import '@fontsource/inter/300.css';
+import '@fontsource/inter/400.css';
+import '@fontsource/inter/500.css';
+import '@fontsource/inter/600.css';
+import '@fontsource/inter/700.css';
+import React, { Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { AuthProvider } from './AuthContext';
@@ -15,7 +20,9 @@ root.render(
   <React.StrictMode>
     <ToastProvider>
       <AuthProvider>
-        <App />
+        <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="animate-spin rounded-full h-12 w-12 border-4 border-indigo-500 border-t-transparent"></div></div>}>
+          <App />
+        </Suspense>
       </AuthProvider>
     </ToastProvider>
   </React.StrictMode>

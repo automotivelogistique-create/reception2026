@@ -254,3 +254,5 @@ export const QualityAdminPanel: React.FC = () => {
     </div>
   );
 };
+
+export default QualityAdminPanel;

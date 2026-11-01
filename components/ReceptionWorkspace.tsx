@@ -105,3 +105,5 @@ export const ReceptionWorkspace: React.FC<ReceptionWorkspaceProps> = (props) => 
     </>
   );
 };
+
+export default ReceptionWorkspace;

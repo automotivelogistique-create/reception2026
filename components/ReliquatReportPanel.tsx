@@ -327,3 +327,5 @@ export const ReliquatReportPanel: React.FC<ReliquatReportPanelProps> = ({
     </div>
   );
 };
+
+export default ReliquatReportPanel;

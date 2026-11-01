@@ -769,3 +769,5 @@ export const ConfigurationScreen: React.FC<ConfigurationScreenProps> = ({ rights
   );
 };
 
+export default ConfigurationScreen;
+

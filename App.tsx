@@ -1,19 +1,10 @@
-import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef, Suspense, lazy } from 'react';
 import { LayoutDashboard, ListChecks, FileText, CheckCheck, LogOut, PlusCircle, Home, Truck, Box, Package, PackageCheck, Database, Users, Printer, Filter, ChevronDown, X, ArrowLeftRight, Clock, ChevronRight, Search, MoreHorizontal, Calendar, PlayCircle, Lock, AlertCircle, AlertTriangle, Save, Settings, Trash2, ShieldAlert } from 'lucide-react';
 import { StatsCards } from './components/StatsCards';
 import { EditQuantityModal } from './components/EditQuantityModal';
 import { LoginScreen } from './components/LoginScreen';
 import { CreateSessionModal } from './components/CreateReceptionModal';
-import { ArticleDatabaseModal } from './components/ArticleDatabaseModal';
-import { ThirdPartyModal } from './components/ThirdPartyModal';
-import { ModeSelectionScreen } from './components/ModeSelectionScreen';
 import { PackingList } from './components/PackingList';
-import { ConfigurationScreen } from './components/ConfigurationScreen';
-import { ReliquatReportPanel } from './components/ReliquatReportPanel';
-import { RedListInlinePanel } from './components/RedListInlinePanel';
-import { ReceptionWorkspace } from './components/ReceptionWorkspace';
-import { QualityAdminPanel } from './components/QualityAdminPanel';
-import { PreparationModule } from './preparation/PreparationModule';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { InvoiceItem, ScannedItem, ReconciliationStatus, Tab, SessionMetadata, AppMode, Article, Client, Supplier, Role, ReliquatLineDecision, QcProcedure, QualityRedListEntry } from './types';
 import { generateDiscrepancyReport } from './services/reportGenerator';
@@ -25,7 +16,19 @@ import { useSSE } from './hooks/useSSE';
 import { useToast } from './components/Toast';
 import * as XLSX from 'xlsx';
 
-import { MainDashboard } from './components/MainDashboard';
+const ArticleDatabaseModal = lazy(() => import('./components/ArticleDatabaseModal'));
+const ThirdPartyModal = lazy(() => import('./components/ThirdPartyModal'));
+const ModeSelectionScreen = lazy(() => import('./components/ModeSelectionScreen'));
+const ConfigurationScreen = lazy(() => import('./components/ConfigurationScreen'));
+const ReliquatReportPanel = lazy(() => import('./components/ReliquatReportPanel'));
+const RedListInlinePanel = lazy(() => import('./components/RedListInlinePanel'));
+const ReceptionWorkspace = lazy(() => import('./components/ReceptionWorkspace'));
+const QualityAdminPanel = lazy(() => import('./components/QualityAdminPanel'));
+const PreparationModule = lazy(() => import('./preparation/PreparationModule'));
+const MainDashboard = lazy(() => import('./components/MainDashboard'));
+
+// Barrière étanche contre la ré-entrée du chargement initial des données
+let initialDataLoadedGlobally = false;
 
 export default function App() {
   const { user, token, userRole, setUserRole, hasRight, rights, setRights, users, setUsers, login, logout, isLoading: authLoading, error: authError } = useAuth();
@@ -66,8 +69,17 @@ export default function App() {
   const [showRedListPanel, setShowRedListPanel] = useState(false);
   const [showQualityAdminPage, setShowQualityAdminPage] = useState(false);
   const redListFetched = useRef(false);
+  const initialDataLoadedRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const isDesktop = useMediaQuery('(min-width: 1024px)');
+
+  // Nettoyer tout hash résiduel (ex: #/sessions d'un autre projet) au montage
+  useEffect(() => {
+    if (window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
 
   // -- DERIVED PALETTE LIST --
   const activePalettes = useMemo(() => {
@@ -298,49 +310,74 @@ export default function App() {
   }, [sessions, appMode, sessionSearch, statusFilter]);
 
   // -- LOAD INITIAL DATA FROM BACKEND ON LOGIN --
+  const initialDataLoadingRef = useRef(false);
+
   useEffect(() => {
-    if (user) {
-      const loadInitialData = async () => {
-        try {
-          const [sessionList, articles, clients, suppliers] = await Promise.all([
-            api.sessions.list(),
-            api.articles.list().catch(() => []),
-            api.clients.list().catch(() => []),
-            api.suppliers.list().catch(() => []),
-          ]);
-          setSessions(sessionList.map(s => ({
-            id: s.id,
-            reference: s.reference,
-            externalDocumentRef: s.external_document_ref || undefined,
-            thirdParty: s.third_party_name,
-            clientDetails: undefined,
-            date: new Date(s.created_at).toISOString().split('T')[0],
-            status: s.status as 'DRAFT' | 'VERIFIED' | 'COMPLETED' | 'BLOCKED',
-            mode: (s.type === 'DELIVERY' ? 'DELIVERY' : 'RECEPTION') as AppMode,
-            totalExpectedQty: s.total_expected_qty || 0,
-            totalScannedQty: s.total_scanned_qty || 0,
-            anomalyCount: s.anomaly_count || 0,
-            items: [],
-            scannedItems: [],
-          })));
-          setArticlesDb(articles.map(a => ({ code: a.code, weight: a.weight || 0 })));
-          setClientsDb(clients.map(c => ({ id: c.id, name: c.name, address: c.address || '', phone: c.phone || '', email: c.email || undefined })));
-          setSuppliersDb(suppliers.map(s => ({ id: s.id, name: s.name, address: s.address || '', phone: s.phone || '', email: s.email || undefined })));
-          if (!redListFetched.current) {
-            try {
-              const list = await api.quality.listRedList();
-              setRedList(list.map(e => e.article_code.toUpperCase()));
-              setRedListEntries(list as QualityRedListEntry[]);
-              redListFetched.current = true;
-            } catch (_) {}
-          }
-        } catch (err) {
+    if (!user || initialDataLoadedGlobally || initialDataLoadingRef.current) return;
+
+    initialDataLoadingRef.current = true;
+    initialDataLoadedGlobally = true;
+    initialDataLoadedRef.current = true; // Set immediately to prevent re-entry
+
+    const abortController = new AbortController();
+
+    const loadInitialData = async () => {
+      try {
+        const [sessionList, articles, clients, suppliers] = await Promise.all([
+          api.sessions.list(),
+          api.articles.list().catch(() => []),
+          api.clients.list().catch(() => []),
+          api.suppliers.list().catch(() => []),
+        ]);
+        if (!mountedRef.current || abortController.signal.aborted) return;
+        setSessions(sessionList.map(s => ({
+          id: s.id,
+          reference: s.reference,
+          externalDocumentRef: s.external_document_ref || undefined,
+          thirdParty: s.third_party_name,
+          clientDetails: undefined,
+          date: new Date(s.created_at).toISOString().split('T')[0],
+          status: s.status as 'DRAFT' | 'VERIFIED' | 'COMPLETED' | 'BLOCKED',
+          mode: (s.type === 'DELIVERY' ? 'DELIVERY' : 'RECEPTION') as AppMode,
+          totalExpectedQty: s.total_expected_qty || 0,
+          totalScannedQty: s.total_scanned_qty || 0,
+          anomalyCount: s.anomaly_count || 0,
+          items: [],
+          scannedItems: [],
+        })));
+        setArticlesDb(articles.map(a => ({ code: a.code, weight: a.weight || 0 })));
+        setClientsDb(clients.map(c => ({ id: c.id, name: c.name, address: c.address || '', phone: c.phone || '', email: c.email || undefined })));
+        setSuppliersDb(suppliers.map(s => ({ id: s.id, name: s.name, address: s.address || '', phone: s.phone || '', email: s.email || undefined })));
+        if (!redListFetched.current) {
+          try {
+            const list = await api.quality.listRedList();
+            if (!mountedRef.current || abortController.signal.aborted) return;
+            setRedList(list.map(e => e.article_code.toUpperCase()));
+            setRedListEntries(list as QualityRedListEntry[]);
+            redListFetched.current = true;
+          } catch (_) {}
+        }
+      } catch (err) {
+        if (!abortController.signal.aborted) {
           console.error('Failed to load initial data:', err);
         }
-      };
-      loadInitialData();
-    }
+      } finally {
+        initialDataLoadingRef.current = false;
+      }
+    };
+    loadInitialData();
+
+    return () => {
+      abortController.abort();
+    };
   }, [user]);
+
+  // Cleanup mounted ref on unmount
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // -- REFETCH HELPERS FOR SSE --
   const refetchSessionDetail = useCallback(async (sessionId: string) => {
@@ -420,7 +457,7 @@ export default function App() {
   useSSE({
     onSessionsChanged: refetchSessions,
     onSessionScanned: refetchSessionDetail,
-  }, token, 15000);
+  }, token, 30000); // 30s safety polling (reduced from 15s)
 
   // -- HANDLERS --
   const handleLogin = async (username: string, password: string, role: string) => {
@@ -1049,22 +1086,30 @@ export default function App() {
                    </button>
                 </header>
                 <div className="flex-1 overflow-y-auto">
-                    <ConfigurationScreen rights={rights} setRights={setRights} users={users} setUsers={setUsers} />
+                    <Suspense fallback={<div className="p-8 text-center text-slate-500">Chargement configuration…</div>}>
+                      <ConfigurationScreen rights={rights} setRights={setRights} users={users} setUsers={setUsers} />
+                    </Suspense>
                 </div>
              </div>
           );
       }
-      return <ModeSelectionScreen user={user} onSelectMode={handleSelectMode} onLogout={handleLogout} onOpenConfiguration={() => setShowConfiguration(true)} />;
+      return (
+      <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="animate-spin rounded-full h-12 w-12 border-4 border-indigo-500 border-t-transparent"></div></div>}>
+        <ModeSelectionScreen user={user} onSelectMode={handleSelectMode} onLogout={handleLogout} onOpenConfiguration={() => setShowConfiguration(true)} />
+      </Suspense>
+    );
   }
 
   // -- RENDER: PREPARATION MODULE (OptiPick) --
   if (appMode === 'PREPARATION') {
     return (
-      <PreparationModule
-        platformUser={user}
-        platformRole={userRole}
-        onExit={() => setAppMode(null)}
-      />
+      <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="animate-spin rounded-full h-12 w-12 border-4 border-indigo-500 border-t-transparent"></div></div>}>
+        <PreparationModule
+          platformUser={user}
+          platformRole={userRole}
+          onExit={() => setAppMode(null)}
+        />
+      </Suspense>
     );
   }
 
@@ -1089,7 +1134,9 @@ export default function App() {
           </header>
           <div className="flex-1 p-8 max-w-6xl mx-auto w-full">
             <h1 className="text-2xl font-bold text-slate-900 mb-6">Gestion Liste Rouge Qualité</h1>
-            <QualityAdminPanel />
+            <Suspense fallback={<div className="p-8 text-center text-slate-500">Chargement panel qualité…</div>}>
+              <QualityAdminPanel />
+            </Suspense>
           </div>
         </div>
       );
@@ -1142,7 +1189,11 @@ export default function App() {
             </header>
 
             <div className="flex-1 p-8 max-w-6xl mx-auto w-full">
-                {appMode === 'RECEPTION' && hasRight('view_dashboard') && <MainDashboard sessions={sessions} />}
+                {appMode === 'RECEPTION' && hasRight('view_dashboard') && (
+                  <Suspense fallback={<div className="p-8 text-center text-slate-500">Chargement dashboard…</div>}>
+                    <MainDashboard sessions={sessions} />
+                  </Suspense>
+                )}
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
                     <div>
                       <h1 className="text-2xl font-bold text-slate-900">Activité des Sessions</h1>
@@ -1297,19 +1348,23 @@ export default function App() {
             )}
             
             {showArticleDb && (
-                <ArticleDatabaseModal 
-                    articles={articlesDb}
-                    onUpdate={setArticlesDb}
-                    onClose={() => setShowArticleDb(false)}
-                />
+                <Suspense fallback={<div className="fixed inset-0 flex items-center justify-center bg-black/50 z-50"><div className="animate-spin rounded-full h-12 w-12 border-4 border-indigo-500 border-t-transparent"></div></div>}>
+                  <ArticleDatabaseModal 
+                      articles={articlesDb}
+                      onUpdate={setArticlesDb}
+                      onClose={() => setShowArticleDb(false)}
+                  />
+                </Suspense>
             )}
 
             {showThirdPartyModal && (
-                <ThirdPartyModal 
-                    type={appMode === 'DELIVERY' ? 'CLIENT' : 'SUPPLIER'}
-                    onSave={handleSaveThirdParty}
-                    onClose={() => setShowThirdPartyModal(false)}
-                />
+                <Suspense fallback={<div className="fixed inset-0 flex items-center justify-center bg-black/50 z-50"><div className="animate-spin rounded-full h-12 w-12 border-4 border-indigo-500 border-t-transparent"></div></div>}>
+                  <ThirdPartyModal 
+                      type={appMode === 'DELIVERY' ? 'CLIENT' : 'SUPPLIER'}
+                      onSave={handleSaveThirdParty}
+                      onClose={() => setShowThirdPartyModal(false)}
+                  />
+                </Suspense>
             )}
         </div>
     );
@@ -1387,13 +1442,14 @@ export default function App() {
           )}
 
           {activeTab === Tab.RECEIPT && (
-            <ReceptionWorkspace
-              reconciliationData={reconciliationData}
-              invoiceItems={invoiceItems}
-              scannedItems={scannedItems}
-              sessionMeta={sessionMeta}
-              recentActivity={recentActivityDisplay}
-              appMode={appMode}
+            <Suspense fallback={<div className="p-8 text-center text-slate-500">Chargement espace de travail…</div>}>
+              <ReceptionWorkspace
+                reconciliationData={reconciliationData}
+                invoiceItems={invoiceItems}
+                scannedItems={scannedItems}
+                sessionMeta={sessionMeta}
+                recentActivity={recentActivityDisplay}
+                appMode={appMode}
               uiConfig={uiConfig}
               isValidated={isValidated}
               canEdit={canEdit}
@@ -1422,22 +1478,25 @@ export default function App() {
               redList={redList}
               redListEntries={redListEntries}
               onReceptionFromQc={handleReceptionFromQc}
-              onCloseRedList={handleCloseRedList}
-            />
+onCloseRedList={handleCloseRedList}
+              />
+            </Suspense>
           )}
 
           {activeTab === Tab.REPORT && (
             <div className="max-w-6xl mx-auto">
-              <ReliquatReportPanel
-                reconciliationData={reconciliationData}
-                sessionMeta={sessionMeta}
-                user={user || ''}
-                hasRight={hasRight}
-                decisions={reliquatDecisions}
-                onDecisionsChange={setReliquatDecisions}
-                reportStatus={reliquatReportStatus}
-                onStatusChange={setReliquatReportStatus}
-              />
+              <Suspense fallback={<div className="p-8 text-center text-slate-500">Chargement rapport reliquat…</div>}>
+                <ReliquatReportPanel
+                  reconciliationData={reconciliationData}
+                  sessionMeta={sessionMeta}
+                  user={user || ''}
+                  hasRight={hasRight}
+                  decisions={reliquatDecisions}
+                  onDecisionsChange={setReliquatDecisions}
+                  reportStatus={reliquatReportStatus}
+                  onStatusChange={setReliquatReportStatus}
+                />
+              </Suspense>
 
               <div className="mt-4 flex justify-center">
                 <button
@@ -1490,4 +1549,9 @@ export default function App() {
     </div>
   );
 }
+
+
+
+
+
 

@@ -235,3 +235,5 @@ export const ArticleDatabaseModal: React.FC<Props> = ({ articles, onUpdate, onCl
     </div>
   );
 };
+
+export default ArticleDatabaseModal;

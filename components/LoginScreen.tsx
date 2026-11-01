@@ -22,25 +22,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
     const config = getServerConfig();
     setServerIp(config.ip);
     setServerPort(config.port || '8080');
-    // Auto-login si token existe déjà
-    const token = localStorage.getItem('auth_token');
-    if (token) {
-      checkExistingSession();
-    }
   }, []);
-
-  const checkExistingSession = async () => {
-    try {
-      // Vérifier si le token est valide
-      const response = await fetch(`${getServerConfig().ip ? `http://${getServerConfig().ip}:${getServerConfig().port}` : window.location.origin}/api/config/`, {
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` }
-      });
-      if (response.ok) {
-        // Session valide - ne pas rester sur l'écran login
-        window.location.reload();
-      }
-    } catch { /* ignore */ }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

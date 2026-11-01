@@ -206,3 +206,5 @@ export const RedListInlinePanel: React.FC<RedListInlinePanelProps> = ({ invoiceI
     </div>
   );
 };
+
+export default RedListInlinePanel;

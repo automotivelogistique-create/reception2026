@@ -43,7 +43,7 @@ async function request<T>(path: string, options: RequestInit = {}, retries = 2):
       if (res.status === 401 && !path.includes('/api/auth/login')) {
         localStorage.removeItem('auth_token');
         localStorage.removeItem('auth_user');
-        window.location.reload();
+        window.dispatchEvent(new CustomEvent('auth:unauthorized'));
         throw new Error('Session expirée');
       }
       if (!res.ok) {
