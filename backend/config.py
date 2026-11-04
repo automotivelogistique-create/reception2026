@@ -1,5 +1,6 @@
 from pydantic_settings import BaseSettings
 from functools import lru_cache
+import os
 
 
 class Settings(BaseSettings):
@@ -14,6 +15,13 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # Parse CORS_ORIGINS from env if provided (comma-separated)
+        env_cors = os.getenv("CORS_ORIGINS")
+        if env_cors:
+            self.cors_origins = [origin.strip() for origin in env_cors.split(",") if origin.strip()]
 
 
 @lru_cache()

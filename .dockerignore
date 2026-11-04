@@ -20,8 +20,8 @@ dist-ssr
 *.sw?
 
 # Docker
-Dockerfile
-docker-compose.yml
+Dockerfile*
+docker-compose*.yml
 .dockerignore
 
 # Documentation
@@ -49,3 +49,12 @@ backup-cron.txt
 RAPPORT_TEST_DOCKER.md
 TEST_ELIGIBILITE_DOCKER.md
 SESSION_*.md
+
+# New Docker files
+backend/entrypoint.sh
+frontend/entrypoint.sh
+backup/entrypoint.sh
+backup/backup.sh
+nginx.conf.template
+*.example
+.github/

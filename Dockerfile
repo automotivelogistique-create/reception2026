@@ -15,10 +15,15 @@ RUN rm -rf .vite dist && npm run build
 # Stage 2: Serve with nginx
 FROM nginx:alpine
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Template nginx avec variables d'env
+COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+
+# Entrypoint pour substitution variables
+COPY frontend/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
 
 COPY --from=build /app/dist /usr/share/nginx/html
 
 EXPOSE 80
-
+ENTRYPOINT ["/entrypoint.sh"]
 CMD ["nginx", "-g", "daemon off;"]
