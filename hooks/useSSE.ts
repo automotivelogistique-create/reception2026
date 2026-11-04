@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+﻿import { useEffect, useRef, useCallback } from "react";
 import { debounce } from "../utils/debounce";
 import { getApiBase } from "../services/api";
 
@@ -9,11 +9,16 @@ interface SSEHandlers {
   onRightsChanged?: () => void;
 }
 
+// Token getter function to always get the latest token
+const getLatestToken = () => {
+  return localStorage.getItem("auth_token");
+};
+
 export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs = 60000) {
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
 
-  // Stabilize apiBase to prevent spurious reconnections when server_ip hasnt changed
+  // Stabilize apiBase to prevent spurious reconnections when server_ip hasn't changed
   const apiBaseRef = useRef(getApiBase());
   apiBaseRef.current = getApiBase();
 
@@ -30,12 +35,17 @@ export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs
   const safetyPollMsRef = useRef(safetyPollMs);
   safetyPollMsRef.current = safetyPollMs;
 
-  // SSE connection effect
-  useEffect(() => {
-    if (!token) return;
+  // Current EventSource ref for manual reconnection
+  const esRef = useRef<EventSource | null>(null);
+
+  // Function to create EventSource connection
+  const createEventSource = useCallback(() => {
+    const currentToken = getLatestToken();
+    if (!currentToken) return null;
 
     const apiBase = apiBaseRef.current;
-    const es = new EventSource(`${apiBase}/api/events?token=${token}`);
+    const es = new EventSource(`${apiBase}/api/events?token=${currentToken}`);
+    esRef.current = es;
 
     es.addEventListener("sessions_changed", (e: MessageEvent) => {
       try {
@@ -75,19 +85,23 @@ export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs
       const delay = Math.min(1000 * Math.pow(2, attemptRef.current), 30000);
       attemptRef.current++;
       reconnectTimeoutRef.current = setTimeout(() => {
-        // EventSource will auto-reconnect
+        // EventSource will auto-reconnect with current token
+        const newEs = createEventSource();
+        if (newEs) {
+          // New connection created
+        }
       }, delay);
     };
 
-    // Safety polling fallback - create only once per hook instance
-    if (!safetyTimerRef.current) {
-      safetyTimerRef.current = setInterval(() => {
-        const currentMs = safetyPollMsRef.current;
-        handlersRef.current.onSessionsChanged?.();
-        handlersRef.current.onConfigChanged?.();
-        handlersRef.current.onRightsChanged?.();
-      }, safetyPollMs);
-    }
+    return es;
+  }, []);
+
+  // SSE connection effect
+  useEffect(() => {
+    if (!token) return;
+
+    const es = createEventSource();
+    if (!es) return;
 
     return () => {
       es.close();
@@ -97,10 +111,37 @@ export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs
       // NOTE: Do NOT clear safetyTimerRef here - it persists across effect re-runs
       // It will be cleared when the component truly unmounts (via a separate effect)
     };
-  }, [token, safetyPollMs]);
+  }, [token, safetyPollMs, createEventSource]);
 
-  // Separate effect to clean up safety timer on true unmount
+  // Listen for auth:unauthorized event to reconnect with new token
   useEffect(() => {
+    const handleUnauthorized = () => {
+      // Token expired, trigger reconnection with new token
+      if (esRef.current) {
+        esRef.current.close();
+      }
+      // The token effect will re-run when token changes (after re-login)
+      // or we can manually trigger reconnection here
+      const newEs = createEventSource();
+    };
+
+    window.addEventListener("auth:unauthorized", handleUnauthorized);
+    return () => {
+      window.removeEventListener("auth:unauthorized", handleUnauthorized);
+    };
+  }, [createEventSource]);
+
+  // Safety polling fallback - create only once per hook instance
+  useEffect(() => {
+    if (!safetyTimerRef.current) {
+      safetyTimerRef.current = setInterval(() => {
+        const currentMs = safetyPollMsRef.current;
+        handlersRef.current.onSessionsChanged?.();
+        handlersRef.current.onConfigChanged?.();
+        handlersRef.current.onRightsChanged?.();
+      }, safetyPollMs);
+    }
+
     return () => {
       if (safetyTimerRef.current) {
         clearInterval(safetyTimerRef.current);

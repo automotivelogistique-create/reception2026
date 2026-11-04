@@ -93,6 +93,8 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
 
   const hasPushedInitialSettings = React.useRef(false);
   const saveIgnoredRef = React.useRef(false);
+  const isSavingIgnoredRef = React.useRef(false);
+  const saveGenerationRef = React.useRef(0);
   const lastLocalSaveTimestamp = React.useRef<Record<string, number>>({});
   const currentUserRef = React.useRef(currentUser);
   currentUserRef.current = currentUser;
@@ -238,12 +240,15 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
       return;
     }
     const timer = setTimeout(() => {
-      fetch(`${apiBaseUrl}/ignored-materials`, {
+      isSavingIgnoredRef.current = true;
+      fetch(`${apiBaseUrlRef.current}/ignored-materials`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(ignoredMaterials)
+      }).finally(() => {
+        setTimeout(() => { isSavingIgnoredRef.current = false; }, 1500);
       }).catch(e => console.error("Erreur sauvegarde exclusions", e));
-    }, 500);
+    }, 2000);
     return () => clearTimeout(timer);
   }, [ignoredMaterials]);
 
@@ -278,6 +283,24 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
             const backendOrders = data.orders.map((newOrder: ManufacturingOrder) => {
               const localOrder = prevOrders.find(o => o.id === newOrder.id);
               if (!localOrder) return newOrder;
+
+              // SMART MERGE: Préserver référence si pas de changement significatif
+              const hasSignificantChange =
+                localOrder.status !== newOrder.status ||
+                localOrder.assignedToUserId !== newOrder.assignedToUserId ||
+                localOrder.isBlocked !== newOrder.isBlocked ||
+                // Timer : seulement si changement significatif (>1s)
+                Math.abs((localOrder.timer?.seconds || 0) - (newOrder.timer?.seconds || 0)) > 1 ||
+                // Materials : comparer pickedQuantity et isValidated
+                localOrder.materials.length !== newOrder.materials.length ||
+                newOrder.materials.some((mat, i) =>
+                  mat.pickedQuantity !== localOrder.materials[i]?.pickedQuantity ||
+                  mat.isValidated !== localOrder.materials[i]?.isValidated
+                );
+
+              if (!hasSignificantChange) return localOrder; // Préserver référence !
+
+              // Merge intelligent existant pour timer...
               const cu = currentUserRef.current;
               const isCurrentUserOperating = cu && localOrder.assignedToUserId === cu.id;
               const isLocallyActive = localOrder.timer && (localOrder.timer.status === 'running' || localOrder.timer.status === 'paused');
@@ -326,11 +349,19 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
 
     events.addEventListener('ignored-materials', (e) => {
       if (!mountedRef.current) return;
+      if (isSavingIgnoredRef.current) return; // Skip if we're currently saving (prevents loop)
       try {
         const data = JSON.parse(e.data);
         setLastEventTs(Date.now());
         const ignored = (data as any).ignored_materials || data.ignoredMaterials || [];
-        if (Array.isArray(ignored)) setIgnoredMaterials(ignored);
+        if (Array.isArray(ignored)) {
+          // Deep comparison to prevent unnecessary updates
+          const current = ignoredMaterials;
+          const changed = current.length !== ignored.length ||
+            ignored.some((item, i) => item.code !== current[i]?.code ||
+              item.designation !== current[i]?.designation);
+          if (changed) setIgnoredMaterials(ignored);
+        }
       } catch (err) { console.warn('SSE ignored-materials error:', err); }
     });
 
@@ -941,6 +972,21 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
 };
 
 export default PreparationModule;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

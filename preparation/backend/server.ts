@@ -50,50 +50,55 @@ let sseNextId = 1;
 
 const sseSend = (res: any, event: string, data: any): boolean => {
   try {
-    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    res.write(`event: ${event}
+data: ${JSON.stringify(data)}
+
+`);
     return true;
   } catch {
     return false;
   }
 };
 
-const sseBroadcast = async (event: string) => {
-  // Read fresh data from backend
-  let syncData: any = {};
-  if (useSql) {
-    try {
-      const db = await import('./services/database.js');
-      syncData = await db.syncAll();
-    } catch (e: any) {
-      // A read failure must NOT silently drop the whole broadcast (that was the
-      // "connected but no data" bug). Notify clients of the error and prune
-      // dead sockets, but never throw out of the broadcast.
-      for (let i = sseClients.length - 1; i >= 0; i--) {
-        if (!sseSend(sseClients[i].res, 'sync-error', { event, message: String(e) })) {
-          console.error('SSE send error, removing client', sseClients[i].id);
-          sseClients.splice(i, 1);
-        }
+const sseBroadcast = async (event: string, data?: any) => {
+  let payload: any;
+  
+  // Événements CRITIQUES : données complètes pour sync temps réel
+  const fullDataEvents = ["orders", "users", "messages", "settings", "permissions", "ignored-materials"];
+  
+  if (fullDataEvents.includes(event)) {
+    // Données complètes pour sync temps réel
+    if (useSql) {
+      try {
+        const db = await import("./services/database.js");
+        payload = await db.syncAll(); // Données complètes
+      } catch (e) {
+        console.error("syncAll failed:", e);
+        payload = { event, timestamp: Date.now() };
       }
-      return;
+    } else {
+      payload = {
+        orders: readLocal("orders"),
+        users: readLocal("users"),
+        messages: readLocal("messages"),
+        settings: readLocalObject("settings", {}),
+        permissions: readLocalObject("permissions", {}),
+        ignored_materials: readLocal("ignored_materials")
+      };
     }
   } else {
-    syncData = {
-      orders: readLocal('orders'),
-      users: readLocal('users'),
-      messages: readLocal('messages'),
-      settings: readLocalObject('settings', {}),
-      permissions: readLocalObject('permissions', {}),
-      ignored_materials: readLocal('ignored_materials')
-    };
+    // Événements légers (futurs)
+    payload = data !== undefined ? data : { event, timestamp: Date.now() };
   }
-  // Send to all connected clients, pruning dead sockets (iterate backwards so splicing is safe)
+  
+  // Envoi
   for (let i = sseClients.length - 1; i >= 0; i--) {
-    if (!sseSend(sseClients[i].res, event, syncData)) {
-      console.error('SSE send error, removing client', sseClients[i].id);
+    if (!sseSend(sseClients[i].res, event, payload)) {
       sseClients.splice(i, 1);
     }
   }
 };
+
 
 app.get('/api/events', (req, res) => {
   console.log(`SSE request from ${req.ip}, origin: ${req.headers.origin||'none'}, accept: ${req.headers['accept']||'none'}, url: ${req.url}`);
@@ -195,7 +200,7 @@ app.post('/api/orders', async (req, res) => {
     res.sendStatus(200);
     sseBroadcast('orders');
   } catch (err: any) {
-    res.status(500).send(err.message);
+    console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }
 });
 
@@ -212,7 +217,7 @@ app.delete('/api/orders/:id', async (req, res) => {
     res.sendStatus(200);
     sseBroadcast('orders');
   } catch (err: any) {
-    res.status(500).send(err.message);
+    console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }
 });
 
@@ -229,7 +234,7 @@ app.post('/api/messages', async (req, res) => {
     res.sendStatus(201);
     sseBroadcast('messages');
   } catch (err: any) {
-    res.status(500).send(err.message);
+    console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }
 });
 
@@ -252,7 +257,7 @@ app.post('/api/messages/mark-read', async (req, res) => {
     res.sendStatus(200);
     sseBroadcast('messages');
   } catch (err: any) {
-    res.status(500).send(err.message);
+    console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }
 });
 
@@ -271,7 +276,7 @@ app.post('/api/users', async (req, res) => {
     res.sendStatus(200);
     sseBroadcast('users');
   } catch (err: any) {
-    res.status(500).send(err.message);
+    console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }
 });
 
@@ -288,7 +293,7 @@ app.delete('/api/users/:id', async (req, res) => {
     res.sendStatus(200);
     sseBroadcast('users');
   } catch (err: any) {
-    res.status(500).send(err.message);
+    console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }
 });
 
@@ -303,7 +308,7 @@ app.post('/api/settings', async (req, res) => {
     res.sendStatus(200);
     sseBroadcast('settings');
   } catch (err: any) {
-    res.status(500).send(err.message);
+    console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }
 });
 
@@ -318,7 +323,7 @@ app.post('/api/permissions', async (req, res) => {
     res.sendStatus(200);
     sseBroadcast('permissions');
   } catch (err: any) {
-    res.status(500).send(err.message);
+    console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }
 });
 
@@ -347,7 +352,7 @@ app.post('/api/ignored-materials', async (req, res) => {
     res.sendStatus(200);
     sseBroadcast('ignored-materials');
   } catch (err: any) {
-    res.status(500).send(err.message);
+    console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }
 });
 
@@ -380,3 +385,8 @@ process.on('SIGTERM', async () => {
   }
   process.exit(0);
 });
+
+
+
+
+

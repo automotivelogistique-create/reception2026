@@ -278,11 +278,31 @@ export async function upsertOrder(order: any): Promise<void> {
 
     if (order.materials && order.materials.length > 0) {
       for (const mat of order.materials) {
+        // Use ON CONFLICT to handle duplicate material IDs gracefully
+        const materialId = mat.id && mat.id.length > 0 ? mat.id : crypto.randomUUID();
         await client.query(`
           INSERT INTO "Materials" (id, "orderId", "materialCode", designation, quantity, "pickedQuantity", unit, location, "historyJson", "replenishedQuantity", "replenishmentHistoryJson", "abandonedQuantity", "abandonmentHistoryJson", "shortageStatus", "isShortageResolved", "receivedQuantity", "packageNumber", "isValidated")
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+          ON CONFLICT (id) DO UPDATE SET
+            "orderId" = EXCLUDED."orderId",
+            "materialCode" = EXCLUDED."materialCode",
+            designation = EXCLUDED.designation,
+            quantity = EXCLUDED.quantity,
+            "pickedQuantity" = EXCLUDED."pickedQuantity",
+            unit = EXCLUDED.unit,
+            location = EXCLUDED.location,
+            "historyJson" = EXCLUDED."historyJson",
+            "replenishedQuantity" = EXCLUDED."replenishedQuantity",
+            "replenishmentHistoryJson" = EXCLUDED."replenishmentHistoryJson",
+            "abandonedQuantity" = EXCLUDED."abandonedQuantity",
+            "abandonmentHistoryJson" = EXCLUDED."abandonmentHistoryJson",
+            "shortageStatus" = EXCLUDED."shortageStatus",
+            "isShortageResolved" = EXCLUDED."isShortageResolved",
+            "receivedQuantity" = EXCLUDED."receivedQuantity",
+            "packageNumber" = EXCLUDED."packageNumber",
+            "isValidated" = EXCLUDED."isValidated"
         `, [
-          mat.id,
+          materialId,
           order.id,
           mat.materialCode,
           mat.designation,
@@ -460,3 +480,4 @@ export async function seedAdminUser(): Promise<void> {
     client.release();
   }
 }
+

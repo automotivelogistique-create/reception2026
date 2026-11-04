@@ -7,9 +7,7 @@ export function getApiBase(): string {
     return `http://${storedIp}:${storedPort}`;
   }
   // Fallback pour dev ou première installation
-  return import.meta.env.VITE_API_URL || (typeof __PROD_API_URL__ !== 'undefined'
-    ? __PROD_API_URL__
-    : window.location.origin.replace(/^https?:\/\/[^\/]+/, 'http://').replace(/:\d+$/, `:${storedPort}`));
+  return import.meta.env.VITE_API_URL || '';
 }
 
 export function setServerConfig(ip: string, port: string) {
@@ -340,3 +338,4 @@ export interface CreateSessionPayload {
     colis?: string;
   }>;
 }
+

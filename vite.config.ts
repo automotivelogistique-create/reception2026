@@ -4,9 +4,6 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, '.', '');
-    // URL du serveur de production pour l'APK
-    // Sur Android, localhost ne fonctionne pas → utiliser l'IP LAN du serveur Docker
-    const prodApiUrl = 'http://10.0.0.188:8080';
 
     return {
       server: {
@@ -20,7 +17,7 @@ export default defineConfig(({ mode }) => {
         }
       },
       define: {
-        __PROD_API_URL__: JSON.stringify(prodApiUrl),
+        // Pas d'IP en dur : l'utilisateur configure via l'écran de connexion (localStorage)
       },
       build: {
         sourcemap: true,

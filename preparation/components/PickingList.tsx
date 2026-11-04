@@ -1,6 +1,9 @@
 
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { ManufacturingOrder, Material, TimerState, TimerStatus, OrderPriority, User, GlobalSettings } from '../types';
+import { MaterialRow } from './MaterialRow';
+import { ProgressBar } from './ProgressBar';
+import { ActionButtons } from './ActionButtons';
 import { MapPin, Search, Cable, AlertTriangle, Check, History, X, Timer, Play, Pause, Square, RotateCcw, Plus, Lock, Unlock, Ban, Truck, Pencil, Flame, Zap, ChevronDown, FileDown, UserCircle2, Archive, CheckCircle2, Edit3, Tag, ArrowLeft, Trash2, AlertOctagon, Radio, CalendarDays, Factory, Save, ChevronLeft, ChevronRight, Grip, Smartphone } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -89,6 +92,7 @@ export const PickingList: React.FC<PickingListProps> = ({
     const [lastValidateTime, setLastValidateTime] = useState<number>(0);
     const [slideAnimDir, setSlideAnimDir] = useState<'left' | 'right' | null>(null);
     const [showExtraInfo, setShowExtraInfo] = useState(false); // mobile collapsed header
+    const [isFinishing, setIsFinishing] = useState(false);
 
     const uapLabel = globalSettings.uapLabel || 'UAP';
     const launchDateLabel = globalSettings.launchDateLabel || 'Date de Lancement';
@@ -206,6 +210,9 @@ export const PickingList: React.FC<PickingListProps> = ({
     });
 
     const handleStop = () => {
+        if (isFinishing) return; // Guard anti-double-clic
+        if (!canFinish) return;
+        setIsFinishing(true);
         // Check for shortages (picked < required)
         const shortages = order.materials.filter(m => m.pickedQuantity < m.quantity);
         
@@ -531,7 +538,7 @@ export const PickingList: React.FC<PickingListProps> = ({
                                                 )}
                                                     <button
                                                     onClick={handleStop}
-                                                    disabled={!canFinish}
+                                                    disabled={!canFinish || isFinishing}
                                                     className={`flex-1 sm:flex-none flex items-center justify-center gap-1 sm:gap-2 px-3 py-1.5 sm:px-6 sm:py-2 text-white rounded-lg text-xs sm:text-base font-bold transition-colors shadow-sm whitespace-nowrap ${!canFinish ? 'bg-slate-300 opacity-70 cursor-not-allowed' : 'bg-red-600 hover:bg-red-700'}`}
                                                     title={!canFinish ? (currentUser?.role === 'warehouse' ? "Toutes les lignes doivent Ãªtre validÃ©es" : "") : ""}
                                                 >
@@ -711,7 +718,10 @@ export const PickingList: React.FC<PickingListProps> = ({
                                             rowBackgroundClass = 'bg-orange-50'; borderClass = 'border-l-4 border-l-orange-300';
                                         }
 
-                                        const inputValue = material.pickedQuantity > 0 ? format3Decimals(material.pickedQuantity) : '';
+                                        const displayValue = material.pickedQuantity > 0 ? format3Decimals(material.pickedQuantity) : '';
+                                        const inputValue = localInputValues[material.id] !== undefined
+  ? localInputValues[material.id]
+  : (material.pickedQuantity > 0 ? material.pickedQuantity.toString() : '');
                                         const isSurplus = material.pickedQuantity > material.quantity;
                                         return (
                                             <div key={material.id} className={`flex flex-col gap-3 p-4 border-b md:border-b-0 md:grid md:grid-cols-12 md:gap-4 md:px-6 md:py-3 items-center transition-colors ${rowBackgroundClass} ${borderClass} ${(order.isBlocked || order.status === 'cancelled') && !isEditMode ? 'opacity-70 grayscale-[0.5]' : ''}`}>
@@ -734,16 +744,16 @@ export const PickingList: React.FC<PickingListProps> = ({
                                                                 value={inputValue}
                                                                 onFocus={(e) => e.target.select()}
                                                                 onChange={(e) => {
-                                                                    const valStr = e.target.value.replace(',', '.');
-                                                                    if (valStr !== '' && !/^[0-9]*\.?[0-9]*$/.test(valStr)) return;
+                                                                    const valStr = e.target.value; // Garder virgule ET point naturellement
+                                                                    if (valStr !== '' && !/^[0-9]*[.,]?[0-9]*$/.test(valStr)) return; // Regex permissive: virgule OU point
 
                                                                     // Update local state immediately for responsive UI
                                                                     setLocalInputValues(prev => ({ ...prev, [material.id]: valStr }));
 
-                                                                    const valNumRaw = parseFloat(valStr);
-                                                                    if (valNumRaw < 0) return;
+                                                                    // const valNumRaw = parseFloat(valStr); // Pas d'arrondi immédiat en saisie
+                                                                    // if (valNumRaw < 0) return; // Fixed: use valStr check instead
 
-                                                                    const valNum = valStr === '' || isNaN(valNumRaw) ? 0 : Math.round(valNumRaw * 1000) / 1000;
+                                                                    const valNum = valStr === '' ? 0 : Math.round(parseFloat(valStr.replace(',', '.')) * 1000) / 1000; // Arrondi seulement à l'envoi
 
                                                                     // Validation checks
                                                                     if (!isEditMode) {
@@ -764,7 +774,7 @@ export const PickingList: React.FC<PickingListProps> = ({
                                                                     debounceTimerRef.current[material.id] = setTimeout(() => {
                                                                         onUpdateQuantity(order.id, material.id, valNum);
                                                                         delete debounceTimerRef.current[material.id];
-                                                                    }, 500);
+                                                                    }, 300); // 300ms au lieu de 500ms
                                                                 }}
                                                                 onBlur={() => {
                                                                     // Flush any pending debounced update immediately
@@ -819,3 +829,6 @@ export const PickingList: React.FC<PickingListProps> = ({
         </>
     );
 };
+
+
+
