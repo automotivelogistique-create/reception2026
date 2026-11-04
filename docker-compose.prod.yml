@@ -26,10 +26,10 @@ services:
           memory: 1G
 
   # ──────────────────────────────────────────────
-  # BACKEND — FastAPI (build depuis GitHub via GHCR)
+  # BACKEND — FastAPI (build depuis GitHub via Docker Hub)
   # ──────────────────────────────────────────────
   backend:
-    image: ghcr.io/automotivelogistique-create/reception2026/backend:latest
+    image: docker.io/automotivelogistique/reception2026-backend:latest
     container_name: reception-backend
     build:
       context: https://github.com/automotivelogistique-create/reception2026.git#main
@@ -58,10 +58,10 @@ services:
       retries: 3
 
   # ──────────────────────────────────────────────
-  # FRONTEND — Nginx + React (build depuis GitHub via GHCR)
+  # FRONTEND — Nginx + React (build depuis GitHub via Docker Hub)
   # ──────────────────────────────────────────────
   frontend:
-    image: ghcr.io/automotivelogistique-create/reception2026/frontend:latest
+    image: docker.io/automotivelogistique/reception2026-frontend:latest
     container_name: reception-frontend
     build:
       context: https://github.com/automotivelogistique-create/reception2026.git#main
@@ -91,7 +91,7 @@ services:
   # PRÉPARATION — OptiPick Express (SSE temps réel)
   # ──────────────────────────────────────────────
   prep-backend:
-    image: ghcr.io/automotivelogistique-create/reception2026/prep-backend:latest
+    image: docker.io/automotivelogistique/reception2026-prep-backend:latest
     container_name: reception-prep-backend
     build:
       context: https://github.com/automotivelogistique-create/reception2026.git#main
@@ -109,7 +109,7 @@ services:
   # BACKUP — Sauvegarde automatique DB
   # ──────────────────────────────────────────────
   backup:
-    image: ghcr.io/automotivelogistique-create/reception2026/backup:latest
+    image: docker.io/automotivelogistique/reception2026-backup:latest
     container_name: reception-backup
     build:
       context: https://github.com/automotivelogistique-create/reception2026.git#main
