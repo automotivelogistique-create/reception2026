@@ -146,7 +146,7 @@ export async function syncAll(): Promise<{
         m."isValidated"
       FROM "ManufacturingOrders" o
       LEFT JOIN "Materials" m ON m."orderId" = o.id
-      ORDER BY o."createdAt" DESC
+      ORDER BY o."createdAt" DESC, m."materialCode" ASC, m.id ASC
     `);
 
     const orders: any[] = [];
@@ -480,4 +480,5 @@ export async function seedAdminUser(): Promise<void> {
     client.release();
   }
 }
+
 

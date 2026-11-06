@@ -1,3 +1,5 @@
+resolver 127.0.0.11 valid=10s ipv6=off;
+
 server {
     listen 80;
     server_name _;
@@ -5,7 +7,7 @@ server {
     root /usr/share/nginx/html;
     index index.html;
 
-    # Backend URL résolue via DNS Docker (nom de service)
+    # Backend URL rÃ©solue via DNS Docker (nom de service)
     set $backend_url http://${BACKEND_HOST}:${BACKEND_PORT};
 
     # Gzip compression
@@ -53,7 +55,7 @@ server {
         access_log /var/log/nginx/sse_access.log;
     }
 
-    # Préparation (OptiPick Express) — SSE
+    # PrÃ©paration (OptiPick Express) — SSE
     location /prep/api/events {
         rewrite ^/prep(/.*)$ $1 break;
         proxy_pass http://${PREP_BACKEND_HOST}:${PREP_BACKEND_PORT};
@@ -66,7 +68,7 @@ server {
         access_log /var/log/nginx/prep_sse_access.log;
     }
 
-    # Préparation (OptiPick Express) — API
+    # PrÃ©paration (OptiPick Express) — API
     location /prep/api/ {
         rewrite ^/prep(/.*)$ $1 break;
         proxy_pass http://${PREP_BACKEND_HOST}:${PREP_BACKEND_PORT};

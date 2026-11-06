@@ -86,6 +86,7 @@ export const PickingList: React.FC<PickingListProps> = ({
 
     // Debounce timer for quantity updates to prevent excessive backend calls
     const debounceTimerRef = useRef<Record<string, NodeJS.Timeout>>({});
+    const validatingMaterialsRef = useRef<Set<string>>(new Set());
     const [activeCardIndex, setActiveCardIndex] = useState<number>(0);
     const [isCardMode, setIsCardMode] = useState<boolean>(true); // mobile-first
     const [persistLoaded, setPersistLoaded] = useState(false);
@@ -336,10 +337,11 @@ export const PickingList: React.FC<PickingListProps> = ({
         return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
     };
 
-    const sortedMaterials = useMemo(() => {
+        const sortedMaterials = useMemo(() => {
         return [...(order.materials || [])]
             .filter(m => m.designation.toLowerCase().includes(searchTerm.toLowerCase()) || m.materialCode.toLowerCase().includes(searchTerm.toLowerCase()) || m.location.toLowerCase().includes(searchTerm.toLowerCase()))
             .sort((a, b) => {
+                // 1. Tri principal : Location (natural sort alphanumï¿½rique)
                 const re = /(\d+)|(\D+)/g;
                 const pa = a.location.match(re) || [];
                 const pb = b.location.match(re) || [];
@@ -349,9 +351,18 @@ export const PickingList: React.FC<PickingListProps> = ({
                     if (!isNaN(ai) && !isNaN(bi)) { if (ai !== bi) return ai - bi; }
                     else { const c = pa[i].localeCompare(pb[i]); if (c !== 0) return c; }
                 }
-                return pa.length - pb.length;
+                const locCompare = pa.length - pb.length;
+                if (locCompare !== 0) return locCompare;
+
+                // 2. Tri secondaire : MaterialCode (alphabï¿½tique)
+                const codeCompare = a.materialCode.localeCompare(b.materialCode);
+                if (codeCompare !== 0) return codeCompare;
+
+                // 3. Tri tertiaire : ID (stable, unique, dï¿½terministe)
+                return a.id.localeCompare(b.id);
             });
     }, [order.materials, searchTerm]);
+
 
     const progress = useMemo(() => {
         if (!order.materials || order.materials.length === 0) return 0;
@@ -750,10 +761,10 @@ export const PickingList: React.FC<PickingListProps> = ({
                                                                     // Update local state immediately for responsive UI
                                                                     setLocalInputValues(prev => ({ ...prev, [material.id]: valStr }));
 
-                                                                    // const valNumRaw = parseFloat(valStr); // Pas d'arrondi immédiat en saisie
+                                                                    // const valNumRaw = parseFloat(valStr); // Pas d'arrondi immï¿½diat en saisie
                                                                     // if (valNumRaw < 0) return; // Fixed: use valStr check instead
 
-                                                                    const valNum = valStr === '' ? 0 : Math.round(parseFloat(valStr.replace(',', '.')) * 1000) / 1000; // Arrondi seulement à l'envoi
+                                                                    const valNum = valStr === '' ? 0 : Math.round(parseFloat(valStr.replace(',', '.')) * 1000) / 1000; // Arrondi seulement ï¿½ l'envoi
 
                                                                     // Validation checks
                                                                     if (!isEditMode) {
@@ -799,9 +810,15 @@ export const PickingList: React.FC<PickingListProps> = ({
                                                         <button
                                                             onClick={() => {
                                                                 if (isQuantityInvalid) return;
+                                                                const now = Date.now();
+                                                                if (now - lastValidateTime < 500) return;
+                                                                if (validatingMaterialsRef.current.has(material.id)) return;
+                                                                validatingMaterialsRef.current.add(material.id);
+                                                                setLastValidateTime(now);
                                                                 onUpdateMaterialDetails(order.id, material.id, { isValidated: !isValidated });
+                                                                setTimeout(() => validatingMaterialsRef.current.delete(material.id), 500);
                                                             }}
-                                                            disabled={(!isEditMode && (timerStatus !== 'running' || isWrongUser || !canOperateTimer || order.status === 'finished' || order.status === 'delivered')) || isQuantityInvalid}
+                                                            disabled={(!isEditMode && (timerStatus !== 'running' || isWrongUser || !canOperateTimer || order.status === 'finished' || order.status === 'delivered')) || isQuantityInvalid || validatingMaterialsRef.current.has(material.id)}
                                                             className={`flex items-center justify-center gap-2 px-4 py-3 sm:gap-1 sm:px-3 sm:py-1.5 rounded-lg text-sm sm:text-xs font-bold uppercase transition-all shadow-sm no-print min-w-[100px] sm:min-w-0 ${isValidated ? 'bg-orange-100 text-orange-700 border border-orange-200 hover:bg-orange-200' : (isQuantityInvalid ? 'bg-red-600 text-white border border-red-700 cursor-not-allowed opacity-100 shadow-none' : 'bg-green-600 text-white hover:bg-green-700')} disabled:opacity-40 disabled:cursor-not-allowed disabled:grayscale-[0.5]`}
                                                         >
                                                             {isValidated ? <><Edit3 className="h-5 w-5 sm:h-3 sm:w-3" /><span>Corriger</span></> : isQuantityInvalid ? <><AlertTriangle className="h-5 w-5 sm:h-3 sm:w-3" /><span>Surplus</span></> : <><CheckCircle2 className="h-5 w-5 sm:h-3 sm:w-3" /><span>Valider</span></>}
@@ -829,6 +846,10 @@ export const PickingList: React.FC<PickingListProps> = ({
         </>
     );
 };
+
+
+
+
 
 
 

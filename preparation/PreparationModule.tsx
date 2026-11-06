@@ -293,10 +293,20 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
                 Math.abs((localOrder.timer?.seconds || 0) - (newOrder.timer?.seconds || 0)) > 1 ||
                 // Materials : comparer pickedQuantity et isValidated
                 localOrder.materials.length !== newOrder.materials.length ||
-                newOrder.materials.some((mat, i) =>
-                  mat.pickedQuantity !== localOrder.materials[i]?.pickedQuantity ||
-                  mat.isValidated !== localOrder.materials[i]?.isValidated
-                );
+                (() => {
+                  const localById = new Map(localOrder.materials.map(m => [m.id, m]));
+                  const newById = new Map(newOrder.materials.map(m => [m.id, m]));
+                  if (localById.size !== newById.size) return true;
+                  for (const [id, newMat] of newById) {
+                    const localMat = localById.get(id);
+                    if (!localMat) return true;
+                    if (newMat.pickedQuantity !== localMat.pickedQuantity ||
+                        newMat.isValidated !== localMat.isValidated) {
+                      return true;
+                    }
+                  }
+                  return false;
+                })();
 
               if (!hasSignificantChange) return localOrder; // Préserver référence !
 
@@ -878,10 +888,22 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
                       saveOrderToBackend(updatedOrder);
                       return updatedOrder;
                     } else {
+                      // SAFEGUARD: Ensure no materials are lost during update
+                      const originalMaterialsCount = order.materials?.length ?? 0;
+
                       const updated = {
                         ...order,
                         materials: order.materials.map(m => m.id === mId ? updatedMat : m)
                       };
+
+                      // SAFEGUARD: Verify materials count preserved
+                      if (updated.materials.length < originalMaterialsCount) {
+                        console.error("[SAFEGUARD] Material loss detected in validation toggle:", {
+                          orderId: order.id,
+                          originalCount: originalMaterialsCount,
+                          newCount: updated.materials.length
+                        });
+                      }
                       saveOrderToBackend(updated);
                       return updated;
                     }
@@ -972,6 +994,12 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
 };
 
 export default PreparationModule;
+
+
+
+
+
+
 
 
 

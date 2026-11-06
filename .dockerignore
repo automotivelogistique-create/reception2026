@@ -52,9 +52,11 @@ SESSION_*.md
 
 # New Docker files
 backend/entrypoint.sh
-frontend/entrypoint.sh
+# frontend/entrypoint.sh  # needed for nginx build
 backup/entrypoint.sh
 backup/backup.sh
-nginx.conf.template
+# nginx.conf.template  # needed for nginx build
 *.example
 .github/
+
+
