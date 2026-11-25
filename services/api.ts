@@ -29,6 +29,52 @@ function getHeaders(): Record<string, string> {
   return headers;
 }
 
+// Refresh token state to prevent multiple concurrent refresh attempts
+let isRefreshing = false;
+let refreshPromise: Promise<string | null> | null = null;
+
+async function attemptRefresh(): Promise<string | null> {
+  if (isRefreshing && refreshPromise) {
+    return refreshPromise;
+  }
+
+  const refreshToken = localStorage.getItem('auth_refresh_token');
+  if (!refreshToken) return null;
+
+  isRefreshing = true;
+  refreshPromise = (async () => {
+    try {
+      const apiBase = getApiBase();
+      const res = await fetch(`${apiBase}/api/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (!res.ok) {
+        localStorage.removeItem('auth_token');
+        localStorage.removeItem('auth_refresh_token');
+        localStorage.removeItem('auth_user');
+        return null;
+      }
+      const data = await res.json() as { access_token: string; refresh_token: string; user: any };
+      localStorage.setItem('auth_token', data.access_token);
+      localStorage.setItem('auth_refresh_token', data.refresh_token);
+      localStorage.setItem('auth_user', JSON.stringify(data.user));
+      return data.access_token;
+    } catch {
+      localStorage.removeItem('auth_token');
+      localStorage.removeItem('auth_refresh_token');
+      localStorage.removeItem('auth_user');
+      return null;
+    } finally {
+      isRefreshing = false;
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
+}
+
 async function request<T>(path: string, options: RequestInit = {}, retries = 2): Promise<T> {
   const lastErr: Error[] = [];
   for (let attempt = 1; attempt <= retries; attempt++) {
@@ -38,8 +84,24 @@ async function request<T>(path: string, options: RequestInit = {}, retries = 2):
         ...options,
         headers: { ...getHeaders(), ...options.headers },
       });
-      if (res.status === 401 && !path.includes('/api/auth/login')) {
+      if (res.status === 401 && !path.includes('/api/auth/login') && !path.includes('/api/auth/refresh')) {
+        const newToken = await attemptRefresh();
+        if (newToken) {
+          // Retry original request with new token
+          const retryRes = await fetch(`${apiBase}${path}`, {
+            ...options,
+            headers: { ...getHeaders(), ...options.headers },
+          });
+          if (!retryRes.ok) {
+            const err = await retryRes.json().catch(() => ({ detail: retryRes.statusText }));
+            throw new Error(err.detail || `HTTP ${retryRes.status}`);
+          }
+          if (retryRes.status === 204) return undefined as T;
+          return retryRes.json();
+        }
+        // Refresh failed or no refresh token -> forced logout
         localStorage.removeItem('auth_token');
+        localStorage.removeItem('auth_refresh_token');
         localStorage.removeItem('auth_user');
         window.dispatchEvent(new CustomEvent('auth:unauthorized'));
         throw new Error('Session expirée');
@@ -69,7 +131,7 @@ function isRetryable(err: any): boolean {
 export const api = {
   auth: {
     login: (username: string, password: string) =>
-      request<{ token: string; user: { id: string; username: string; role: string } }>('/api/auth/login', {
+      request<{ token: string; refresh_token: string; user: { id: string; username: string; role: string } }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ username, password }),
       }),
@@ -161,12 +223,24 @@ export function setAuthToken(token: string) {
   localStorage.setItem('auth_token', token);
 }
 
+export function setRefreshToken(token: string) {
+  localStorage.setItem('auth_refresh_token', token);
+}
+
 export function clearAuthToken() {
   localStorage.removeItem('auth_token');
 }
 
+export function clearRefreshToken() {
+  localStorage.removeItem('auth_refresh_token');
+}
+
 export function getAuthToken(): string | null {
   return localStorage.getItem('auth_token');
+}
+
+export function getRefreshToken(): string | null {
+  return localStorage.getItem('auth_refresh_token');
 }
 
 export function getAuthUser(): { id: string; username: string; role: string } | null {

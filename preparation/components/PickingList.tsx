@@ -4,6 +4,7 @@ import { ManufacturingOrder, Material, TimerState, TimerStatus, OrderPriority, U
 import { MaterialRow } from './MaterialRow';
 import { ProgressBar } from './ProgressBar';
 import { ActionButtons } from './ActionButtons';
+import { ValidationButton } from './ValidationButton';
 import { MapPin, Search, Cable, AlertTriangle, Check, History, X, Timer, Play, Pause, Square, RotateCcw, Plus, Lock, Unlock, Ban, Truck, Pencil, Flame, Zap, ChevronDown, FileDown, UserCircle2, Archive, CheckCircle2, Edit3, Tag, ArrowLeft, Trash2, AlertOctagon, Radio, CalendarDays, Factory, Save, ChevronLeft, ChevronRight, Grip, Smartphone } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -33,6 +34,7 @@ interface PickingListProps {
     users: User[];
     currentUser: User | null;
     globalSettings: GlobalSettings;
+    pendingSavesRef: React.MutableRefObject<Set<string>>;
 }
 
 const format3Decimals = (val: number) => Number(val.toFixed(3));
@@ -60,7 +62,8 @@ export const PickingList: React.FC<PickingListProps> = ({
     canExport,
     users,
     currentUser,
-    globalSettings
+    globalSettings,
+    pendingSavesRef
 }) => {
     const [searchTerm, setSearchTerm] = useState('');
     const [historyMaterial, setHistoryMaterial] = useState<Material | null>(null);
@@ -83,20 +86,58 @@ export const PickingList: React.FC<PickingListProps> = ({
     const [showUserMenu, setShowUserMenu] = useState(false);
 
     const [localInputValues, setLocalInputValues] = useState<Record<string, string>>({});
+    const [editBuffer, setEditBuffer] = useState<Record<string, Partial<Material>>>({});
+    const editSnapshotRef = useRef<Material[] | null>(null);
+
+    const handleEnterEditMode = () => {
+        editSnapshotRef.current = order.materials.map(m => ({ ...m }));
+        setEditBuffer({});
+        setIsEditMode(true);
+    };
+
+    const handleSaveEdit = () => {
+        Object.entries(editBuffer).forEach(([materialId, updates]) => {
+            if (Object.keys(updates).length > 0) {
+                onUpdateMaterialDetails(order.id, materialId, updates);
+            }
+        });
+        editSnapshotRef.current = null;
+        setEditBuffer({});
+        setIsEditMode(false);
+    };
+
+    const handleCancelEdit = () => {
+        editSnapshotRef.current = null;
+        setEditBuffer({});
+        setIsEditMode(false);
+    };
 
     // Debounce timer for quantity updates to prevent excessive backend calls
     const debounceTimerRef = useRef<Record<string, NodeJS.Timeout>>({});
-    const validatingMaterialsRef = useRef<Set<string>>(new Set());
     const [activeCardIndex, setActiveCardIndex] = useState<number>(0);
     const [isCardMode, setIsCardMode] = useState<boolean>(true); // mobile-first
     const [persistLoaded, setPersistLoaded] = useState(false);
-    const [lastValidateTime, setLastValidateTime] = useState<number>(0);
     const [slideAnimDir, setSlideAnimDir] = useState<'left' | 'right' | null>(null);
     const [showExtraInfo, setShowExtraInfo] = useState(false); // mobile collapsed header
     const [isFinishing, setIsFinishing] = useState(false);
 
     const uapLabel = globalSettings.uapLabel || 'UAP';
     const launchDateLabel = globalSettings.launchDateLabel || 'Date de Lancement';
+
+    // flushPendingQuantity for card mode
+    const flushCardQuantity = (materialId: string) => {
+      if (debounceTimerRef.current[materialId]) {
+        clearTimeout(debounceTimerRef.current[materialId]);
+        delete debounceTimerRef.current[materialId];
+        const valStr = localInputValues[materialId];
+        if (valStr !== undefined) {
+          const valNum = parseFloat(valStr.replace(',', '.'));
+          if (!isNaN(valNum) && valNum >= 0) {
+            onUpdateQuantity(order.id, materialId, Math.round(valNum * 1000) / 1000);
+          }
+        }
+      }
+    };
 
     useEffect(() => {
         if (!canEdit && isEditMode) setIsEditMode(false);
@@ -336,9 +377,13 @@ export const PickingList: React.FC<PickingListProps> = ({
         const s = totalSeconds % 60;
         return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
     };
+    const activeMaterials = useMemo(() => {
+        if (isEditMode && editSnapshotRef.current) return editSnapshotRef.current;
+        return order.materials || [];
+    }, [isEditMode, order.materials]);
 
-        const sortedMaterials = useMemo(() => {
-        return [...(order.materials || [])]
+    const sortedMaterials = useMemo(() => {
+        return [...activeMaterials]
             .filter(m => m.designation.toLowerCase().includes(searchTerm.toLowerCase()) || m.materialCode.toLowerCase().includes(searchTerm.toLowerCase()) || m.location.toLowerCase().includes(searchTerm.toLowerCase()))
             .sort((a, b) => {
                 // 1. Tri principal : Location (natural sort alphanum�rique)
@@ -361,13 +406,13 @@ export const PickingList: React.FC<PickingListProps> = ({
                 // 3. Tri tertiaire : ID (stable, unique, d�terministe)
                 return a.id.localeCompare(b.id);
             });
-    }, [order.materials, searchTerm]);
+    }, [activeMaterials, searchTerm]);
 
 
     const progress = useMemo(() => {
-        if (!order.materials || order.materials.length === 0) return 0;
-        return Math.round((order.materials.filter(m => m.isValidated).length / order.materials.length) * 100);
-    }, [order.materials]);
+        if (!activeMaterials || activeMaterials.length === 0) return 0;
+        return Math.round((activeMaterials.filter(m => m.isValidated).length / activeMaterials.length) * 100);
+    }, [activeMaterials]);
 
     const formatEstimatedTime = (minutes: number) => {
         if (!minutes) return "-- min";
@@ -375,7 +420,7 @@ export const PickingList: React.FC<PickingListProps> = ({
         return `${Math.floor(minutes / 60)}h ${minutes % 60}min`;
     };
 
-    const isCustomFieldEditable = useMemo(() => ['pending', 'in_progress', 'blocked'].includes(order.status || 'pending'), [order.status]);
+    const isCustomFieldEditable = useMemo(() => isEditMode && ['pending', 'in_progress', 'blocked'].includes(order.status || 'pending'), [isEditMode, order.status]);
 
     if (!order) return null;
 
@@ -493,7 +538,15 @@ export const PickingList: React.FC<PickingListProps> = ({
                                         )}
                                     </div>
                                     <div className="flex items-center bg-white border border-gray-200 rounded-lg p-0.5 sm:p-1 no-print">
-                                        {canEdit && <button onClick={() => setIsEditMode(!isEditMode)} disabled={timerStatus === 'running' && !isEditMode} className={`p-1 sm:p-2 rounded-md transition-colors ${isEditMode ? 'bg-yellow-100 text-yellow-700 border-yellow-300' : 'text-gray-400 hover:text-blue-600 hover:bg-blue-50'}`} title="Modifier"><Pencil className="h-3.5 w-3.5 sm:h-5 sm:w-5" /></button>}
+                                        {canEdit && !isEditMode && (
+                                            <button onClick={handleEnterEditMode} disabled={timerStatus === 'running'} className="p-1 sm:p-2 rounded-md transition-colors text-gray-400 hover:text-blue-600 hover:bg-blue-50" title="Modifier"><Pencil className="h-3.5 w-3.5 sm:h-5 sm:w-5" /></button>
+                                        )}
+                                        {isEditMode && (
+                                            <div className="flex items-center gap-1">
+                                                <button onClick={handleSaveEdit} className="flex items-center gap-1 px-2 py-1 bg-green-600 text-white rounded-md text-xs font-bold hover:bg-green-700 transition-colors shadow-sm" title="Enregistrer"><Save className="h-3.5 w-3.5" /> Enregistrer</button>
+                                                <button onClick={handleCancelEdit} className="flex items-center gap-1 px-2 py-1 bg-gray-100 text-gray-700 rounded-md text-xs font-bold hover:bg-gray-200 transition-colors" title="Annuler"><X className="h-3.5 w-3.5" /> Annuler</button>
+                                            </div>
+                                        )}
                                         {canBlock && order.status !== 'cancelled' && <button onClick={() => onToggleBlock(order.id)} disabled={timerStatus === 'running'} className={`p-1 sm:p-2 rounded-md transition-colors ${order.isBlocked ? 'bg-slate-700 text-white hover:bg-slate-800' : 'text-gray-400 hover:text-slate-600 hover:bg-slate-50'}`} title={order.isBlocked ? "Déverrouiller" : "Verrouiller"}>{order.isBlocked ? <Unlock className="h-3.5 w-3.5 sm:h-5 sm:w-5" /> : <Lock className="h-3.5 w-3.5 sm:h-5 sm:w-5" />}</button>}
                                         {canDelete && order.status !== 'cancelled' && <button onClick={handleAnnulerEtArchiverClick} disabled={timerStatus === 'running'} className={`p-1 sm:p-2 rounded-md transition-colors text-red-400 hover:text-red-600 hover:bg-red-50`} title="Supprimer"><Trash2 className="h-3.5 w-3.5 sm:h-5 sm:w-5" /></button>}
                                         {canResetPreparation && <button onClick={() => setIsResetPrepConfirmOpen(true)} className="p-1 sm:p-2 rounded-md transition-colors text-orange-400 hover:text-orange-600 hover:bg-orange-50" title="Réinitialiser la préparation"><RotateCcw className="h-3.5 w-3.5 sm:h-5 sm:w-5" /></button>}
@@ -631,22 +684,25 @@ export const PickingList: React.FC<PickingListProps> = ({
                                                 <span className="text-base sm:text-lg font-bold text-blue-800">{format3Decimals(material.quantity)} {material.unit}</span>
                                             </div>
 
-                                            {/* Quantité Préparée input - VIDE par défaut */}
+                                            {/* Quantité Préparée input - debounce 300ms */}
                                             <div className="mb-2 sm:mb-3">
                                                 <label className="text-[10px] sm:text-xs font-bold text-gray-500 uppercase mb-1 sm:mb-1.5 block">Quantité Préparée</label>
                                                 <input
-                                                    type="number"
+                                                    type="text"
                                                     inputMode="decimal"
-                                                    step="0.001"
-                                                    min="0"
                                                     disabled={material.isValidated || timerStatus === 'finished' || order.status === 'finished' || order.status === 'delivered' || order.isBlocked}
-                                                    value={material.pickedQuantity > 0 ? format3Decimals(material.pickedQuantity) : ''}
+                                                    value={localInputValues[material.id] !== undefined ? localInputValues[material.id] : (material.pickedQuantity > 0 ? format3Decimals(material.pickedQuantity) : '')}
+                                                    onFocus={(e) => e.target.select()}
                                                     onChange={(e) => {
-                                                        const val = e.target.value;
-                                                        if (val !== '' && !/^[0-9]*\.?[0-9]*$/.test(val)) return;
-                                                        const num = parseFloat(val);
-                                                        if (num < 0) return;
-                                                        onUpdateQuantity(order.id, material.id, isNaN(num) ? 0 : num);
+                                                        const valStr = e.target.value;
+                                                        if (valStr !== '' && !/^[0-9]*[.,]?[0-9]*$/.test(valStr)) return;
+                                                        setLocalInputValues(prev => ({ ...prev, [material.id]: valStr }));
+                                                        if (!debounceTimerRef.current[material.id]) clearTimeout(debounceTimerRef.current[material.id]);
+                                                        debounceTimerRef.current[material.id] = setTimeout(() => {
+                                                            const valNum = valStr === '' ? 0 : Math.round(parseFloat(valStr.replace(',', '.')) * 1000) / 1000;
+                                                            onUpdateQuantity(order.id, material.id, isNaN(valNum) ? 0 : valNum);
+                                                            delete debounceTimerRef.current[material.id];
+                                                        }, 300);
                                                     }}
                                                     className={`w-full py-2 sm:py-3 px-3 sm:px-4 text-right text-base sm:text-lg font-bold border-2 rounded-lg outline-none transition-all focus:ring-2 focus:ring-indigo-500 ${
                                                         material.isValidated
@@ -664,40 +720,24 @@ export const PickingList: React.FC<PickingListProps> = ({
 
                                             {/* Bouton Valider / Corriger */}
                                             <div className="flex gap-2 mb-3 sm:mb-4">
-                                                {material.isValidated ? (
-                                                   <button
-                                                       onClick={() => onUpdateMaterialDetails(order.id, material.id, { isValidated: false })}
-                                                       className="flex-1 py-2.5 sm:py-3 rounded-xl text-xs sm:text-sm font-bold uppercase transition-all shadow-md flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-600 text-white"
-                                                   >
-                                                       Corriger
-                                                   </button>
-                                                ) : (
-                                                   <button
-                                                       onClick={() => {
-                                                           if (material.pickedQuantity <= 0 || material.pickedQuantity > material.quantity) return;
-                                                           onUpdateMaterialDetails(order.id, material.id, { isValidated: true });
-                                                           // Avancer à la carte suivante après validation
-                                                           if (activeCardIndex < sortedMaterials.length - 1) {
-                                                               setSlideAnimDir('left');
-                                                               setTimeout(() => {
-                                                                   setActiveCardIndex(prev => Math.min(prev + 1, sortedMaterials.length - 1));
-                                                                   setSlideAnimDir(null);
-                                                               }, 300);
-                                                           }
-                                                       }}
-                                                       disabled={material.pickedQuantity <= 0 || material.pickedQuantity > material.quantity}
-                                                       className={`flex-1 py-2.5 sm:py-3 rounded-xl text-xs sm:text-sm font-bold uppercase transition-all shadow-md flex items-center justify-center gap-2 ${
-                                                           material.pickedQuantity > material.quantity
-                                                               ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                                                               : material.pickedQuantity >= material.quantity
-                                                               ? 'bg-green-600 hover:bg-green-700 text-white'
-                                                               : 'bg-amber-500 hover:bg-amber-600 text-white'
-                                                       } disabled:opacity-50 disabled:cursor-not-allowed`}
-                                                   >
-                                                       Valider
-                                                   </button>
-                                                )}
-
+                                                <ValidationButton
+                                                    material={material}
+                                                    order={order}
+                                                    onToggleValidate={(oId, mId) => {
+                                                        onUpdateMaterialDetails(oId, mId, { isValidated: !material.isValidated });
+                                                        // Avancer à la carte suivante après validation
+                                                        if (!material.isValidated && activeCardIndex < sortedMaterials.length - 1) {
+                                                            setSlideAnimDir('left');
+                                                            setTimeout(() => {
+                                                                setActiveCardIndex(prev => Math.min(prev + 1, sortedMaterials.length - 1));
+                                                                setSlideAnimDir(null);
+                                                            }, 300);
+                                                        }
+                                                    }}
+                                                    onBeforeValidate={() => flushCardQuantity(material.id)}
+                                                    disabled={order.status === 'finished' || order.status === 'delivered' || order.isBlocked}
+                                                    size="lg"
+                                                />
                                             </div>
 
                                             {/* Show history button for card */}
@@ -715,119 +755,33 @@ export const PickingList: React.FC<PickingListProps> = ({
                         ) : sortedMaterials.length > 0 ? (
                             <div className="overflow-y-auto flex-1 p-0 custom-scrollbar pb-10">
                                 <div className="divide-y divide-gray-100">
-                                    {sortedMaterials.map((material) => {
-                                        const isComplete = material.pickedQuantity >= material.quantity;
-                                        const isPartiallyPicked = material.pickedQuantity > 0 && !isComplete;
-                                        const isValidated = material.isValidated;
-                                        const isQuantityInvalid = material.pickedQuantity > material.quantity;
-                                        let rowBackgroundClass = 'hover:bg-gray-50';
-                                        let borderClass = 'border-l-4 border-l-transparent';
-                                        if (isValidated) {
-                                            if (isComplete) { rowBackgroundClass = 'bg-green-100/60'; borderClass = 'border-l-4 border-l-green-500'; }
-                                            else { rowBackgroundClass = 'bg-red-100/60'; borderClass = 'border-l-4 border-l-red-500'; }
-                                        } else if (isPartiallyPicked) {
-                                            rowBackgroundClass = 'bg-orange-50'; borderClass = 'border-l-4 border-l-orange-300';
-                                        }
-
-                                        const displayValue = material.pickedQuantity > 0 ? format3Decimals(material.pickedQuantity) : '';
-                                        const inputValue = localInputValues[material.id] !== undefined
-  ? localInputValues[material.id]
-  : (material.pickedQuantity > 0 ? material.pickedQuantity.toString() : '');
-                                        const isSurplus = material.pickedQuantity > material.quantity;
-                                        return (
-                                            <div key={material.id} className={`flex flex-col gap-3 p-4 border-b md:border-b-0 md:grid md:grid-cols-12 md:gap-4 md:px-6 md:py-3 items-center transition-colors ${rowBackgroundClass} ${borderClass} ${(order.isBlocked || order.status === 'cancelled') && !isEditMode ? 'opacity-70 grayscale-[0.5]' : ''}`}>
-                                                <div className="w-full flex justify-between items-center md:hidden"><div className="flex items-center gap-2"><div className="flex items-center gap-1 font-medium text-gray-700 bg-gray-100 px-2 py-1 rounded text-sm"><MapPin className={`h-3.5 w-3.5 flex-shrink-0 ${isValidated ? 'text-green-600' : 'text-blue-500'}`} />{material.location}</div><div className="text-sm font-mono text-gray-600 font-bold">{material.materialCode}</div></div><div className="text-xs font-medium">Req: <span className="font-bold">{format3Decimals(material.quantity)}</span> {material.unit}</div></div>
-                                                <div className="hidden md:flex col-span-2 items-center gap-2 font-medium text-gray-700"><MapPin className={`h-4 w-4 flex-shrink-0 ${isValidated ? 'text-green-600' : 'text-blue-500'}`} />{material.location}</div>
-                                                <div className="hidden md:block col-span-2 text-sm font-mono text-gray-600 truncate">{material.materialCode}</div>
-                                                <div className="w-full md:w-auto md:col-span-4"><div className="text-sm font-medium text-gray-900 line-clamp-2 md:line-clamp-1">{material.designation}</div></div>
-                                                <div className="hidden md:flex col-span-1 text-center items-center justify-center">{isEditMode ? (<input type="number" min="0" value={material.quantity} onChange={(e) => onUpdateMaterialDetails(order.id, material.id, { quantity: Math.max(0, format3Decimals(parseFloat(e.target.value) || 0)) })} className="w-16 px-1 py-1 text-center border border-yellow-300 bg-yellow-50 rounded text-sm font-bold outline-none" />) : (<span className="text-sm font-bold text-gray-700">{format3Decimals(material.quantity)}</span>)}<span className="text-xs text-gray-400 ml-1">{material.unit}</span></div>
-                                                <div className="w-full md:w-auto md:col-span-3 flex justify-between md:justify-end items-center gap-2">
-                                                    <span className="md:hidden text-sm font-medium text-gray-500">Prép:</span>
-                                                    <div className="flex items-center gap-2 flex-1 md:flex-none justify-end">
-                                                        <button onClick={() => setHistoryMaterial(material)} className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-colors no-print"><History className="h-4 w-4" /></button>
-                                                        <div className="relative w-20 md:w-24">
-                                                            {inputErrorId === material.id && <div className="absolute -top-8 right-0 bg-red-600 text-white text-xs font-bold px-2 py-1 rounded shadow-lg z-10 whitespace-nowrap after:content-[''] after:absolute after:top-full after:right-4 after:border-4 after:border-transparent after:border-t-red-600 animate-in fade-in slide-in-from-bottom-2 no-print">Max: {format3Decimals(material.quantity)} {material.unit}</div>}
-                                                            {inputWarningId === material.id && !inputErrorId && !isValidated && <div className="absolute -top-10 right-0 bg-orange-100 text-orange-800 border border-orange-200 text-[10px] font-bold px-2 py-1 rounded shadow-lg z-10 w-48 text-center leading-tight after:content-[''] after:absolute after:top-full after:right-4 after:border-4 after:border-transparent after:border-t-orange-200 animate-in fade-in slide-in-from-bottom-2 no-print">Quantité inférieure au demandé</div>}
-                                                            <input
-                                                                type="text"
-                                                                inputMode="decimal"
-                                                                disabled={!isEditMode && (isValidated || timerStatus !== 'running' || isWrongUser || !canOperateTimer || order.status === 'finished' || order.status === 'delivered')}
-                                                                value={inputValue}
-                                                                onFocus={(e) => e.target.select()}
-                                                                onChange={(e) => {
-                                                                    const valStr = e.target.value; // Garder virgule ET point naturellement
-                                                                    if (valStr !== '' && !/^[0-9]*[.,]?[0-9]*$/.test(valStr)) return; // Regex permissive: virgule OU point
-
-                                                                    // Update local state immediately for responsive UI
-                                                                    setLocalInputValues(prev => ({ ...prev, [material.id]: valStr }));
-
-                                                                    // const valNumRaw = parseFloat(valStr); // Pas d'arrondi imm�diat en saisie
-                                                                    // if (valNumRaw < 0) return; // Fixed: use valStr check instead
-
-                                                                    const valNum = valStr === '' ? 0 : Math.round(parseFloat(valStr.replace(',', '.')) * 1000) / 1000; // Arrondi seulement � l'envoi
-
-                                                                    // Validation checks
-                                                                    if (!isEditMode) {
-                                                                        if (valNum > material.quantity) {
-                                                                            setInputErrorId(material.id);
-                                                                            setTimeout(() => setInputErrorId(null), 2000);
-                                                                        } else {
-                                                                            setInputWarningId(valNum > 0 && valNum < material.quantity ? material.id : null);
-                                                                        }
-                                                                    }
-
-                                                                    // Clear existing debounce timer for this material
-                                                                    if (debounceTimerRef.current[material.id]) {
-                                                                        clearTimeout(debounceTimerRef.current[material.id]);
-                                                                    }
-
-                                                                    // Set new debounce timer (500ms delay)
-                                                                    debounceTimerRef.current[material.id] = setTimeout(() => {
-                                                                        onUpdateQuantity(order.id, material.id, valNum);
-                                                                        delete debounceTimerRef.current[material.id];
-                                                                    }, 300); // 300ms au lieu de 500ms
-                                                                }}
-                                                                onBlur={() => {
-                                                                    // Flush any pending debounced update immediately
-                                                                    if (debounceTimerRef.current[material.id]) {
-                                                                        clearTimeout(debounceTimerRef.current[material.id]);
-                                                                        const valStr = localInputValues[material.id] || material.pickedQuantity.toString();
-                                                                        const valNumRaw = parseFloat(valStr.replace(',', '.'));
-                                                                        const valNum = isNaN(valNumRaw) ? 0 : Math.round(valNumRaw * 1000) / 1000;
-                                                                        onUpdateQuantity(order.id, material.id, valNum);
-                                                                        delete debounceTimerRef.current[material.id];
-                                                                    }
-
-                                                                    setLocalInputValues(prev => {
-                                                                        const next = { ...prev };
-                                                                        delete next[material.id];
-                                                                        return next;
-                                                                    });
-                                                                }}
-                                                                className={`w-full py-1.5 px-2 text-right border rounded-md text-sm font-bold focus:ring-2 outline-none transition-all ${isValidated ? 'bg-gray-100 text-gray-500 border-gray-200 cursor-not-allowed' : isQuantityInvalid ? 'border-red-400 bg-red-50 text-red-700 focus:ring-red-400' : isComplete ? 'border-green-300 bg-green-50 text-green-700 focus:ring-green-400' : isPartiallyPicked ? 'border-orange-300 bg-orange-50 text-orange-700 focus:ring-orange-400' : 'border-gray-300 focus:ring-blue-400'} ${isEditMode ? 'ring-2 ring-yellow-400 border-yellow-400' : ''}`}
-                                                            />
-                                                        </div>
-                                                        <button
-                                                            onClick={() => {
-                                                                if (isQuantityInvalid) return;
-                                                                const now = Date.now();
-                                                                if (now - lastValidateTime < 500) return;
-                                                                if (validatingMaterialsRef.current.has(material.id)) return;
-                                                                validatingMaterialsRef.current.add(material.id);
-                                                                setLastValidateTime(now);
-                                                                onUpdateMaterialDetails(order.id, material.id, { isValidated: !isValidated });
-                                                                setTimeout(() => validatingMaterialsRef.current.delete(material.id), 500);
-                                                            }}
-                                                            disabled={(!isEditMode && (timerStatus !== 'running' || isWrongUser || !canOperateTimer || order.status === 'finished' || order.status === 'delivered')) || isQuantityInvalid || validatingMaterialsRef.current.has(material.id)}
-                                                            className={`flex items-center justify-center gap-2 px-4 py-3 sm:gap-1 sm:px-3 sm:py-1.5 rounded-lg text-sm sm:text-xs font-bold uppercase transition-all shadow-sm no-print min-w-[100px] sm:min-w-0 ${isValidated ? 'bg-orange-100 text-orange-700 border border-orange-200 hover:bg-orange-200' : (isQuantityInvalid ? 'bg-red-600 text-white border border-red-700 cursor-not-allowed opacity-100 shadow-none' : 'bg-green-600 text-white hover:bg-green-700')} disabled:opacity-40 disabled:cursor-not-allowed disabled:grayscale-[0.5]`}
-                                                        >
-                                                            {isValidated ? <><Edit3 className="h-5 w-5 sm:h-3 sm:w-3" /><span>Corriger</span></> : isQuantityInvalid ? <><AlertTriangle className="h-5 w-5 sm:h-3 sm:w-3" /><span>Surplus</span></> : <><CheckCircle2 className="h-5 w-5 sm:h-3 sm:w-3" /><span>Valider</span></>}
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
+                                    {sortedMaterials.map((material) => (
+                                        <MaterialRow
+                                            key={material.id}
+                                            material={material}
+                                            order={order}
+                                            isEditMode={isEditMode}
+                                            timerStatus={timerStatus}
+                                            isWrongUser={isWrongUser}
+                                            canOperateTimer={canOperateTimer}
+                                            editBuffer={editBuffer}
+                                            setEditBuffer={setEditBuffer}
+                                            localInputValues={localInputValues}
+                                            setLocalInputValues={setLocalInputValues}
+                                            debounceTimerRef={debounceTimerRef}
+                                            pendingSavesRef={pendingSavesRef}
+                                            inputErrorId={inputErrorId}
+                                            setInputErrorId={setInputErrorId}
+                                            inputWarningId={inputWarningId}
+                                            setInputWarningId={setInputWarningId}
+                                            setHistoryMaterial={setHistoryMaterial}
+                                            onUpdateQuantity={onUpdateQuantity}
+                                            onUpdateMaterialDetails={onUpdateMaterialDetails}
+                                            onToggleValidateMaterial={(oId, mId) => {
+                                                onUpdateMaterialDetails(oId, mId, { isValidated: !material.isValidated });
+                                            }}
+                                        />
+                                    ))}
                                 </div>
                             </div>
                         ) : (<div className="overflow-y-auto flex-1 p-0 custom-scrollbar pb-10">

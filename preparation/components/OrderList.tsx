@@ -114,7 +114,13 @@ export const OrderList: React.FC<OrderListProps> = ({
   const filteredOrders = useMemo(() => {
     return orders.filter(o => {
       const searchLower = filterText.toLowerCase();
-      const matchText = o.workOrderNumber.toLowerCase().includes(searchLower) || o.productCode.toLowerCase().includes(searchLower);
+      const matchMaterial = o.materials.some(m =>
+        m.materialCode.toLowerCase().includes(searchLower) ||
+        m.designation.toLowerCase().includes(searchLower)
+      );
+      const matchText = o.workOrderNumber.toLowerCase().includes(searchLower) || 
+                        o.productCode.toLowerCase().includes(searchLower) ||
+                        matchMaterial;
       if (!matchText) return false;
       
       if (showArchived) {
@@ -518,7 +524,7 @@ export const OrderList: React.FC<OrderListProps> = ({
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                 <input 
                   type="text" 
-                  placeholder="Filtrer OF ou Câble..." 
+                  placeholder="Filtrer OF, Câble ou Matière..." 
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
                   className="w-full pl-9 pr-4 py-2.5 bg-white border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm font-medium"

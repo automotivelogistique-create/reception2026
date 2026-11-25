@@ -35,6 +35,8 @@ services:
     environment:
       - DATABASE_URL=postgresql+asyncpg://logistique:logistique_pass@172.22.0.5:5432/logistique_db
       - JWT_SECRET=super-secret-jwt-key-change-in-production
+      # CORS pour app Android (IP LAN dynamiques) + dev local + Capacitor
+      - CORS_ORIGINS=http://192.168.100.179:8080,http://localhost:3000,capacitor://localhost,http://localhost,http://127.0.0.1:3000,http://192.168.100.179
     depends_on:
       postgres:
         condition: service_healthy
@@ -137,6 +139,7 @@ networks:
     ipam:
       config:
         - subnet: 172.22.0.0/16
+
 
 
 

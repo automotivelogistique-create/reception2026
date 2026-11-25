@@ -67,6 +67,7 @@ export interface ManufacturingOrder {
   createdAt: string;
   updatedAt?: string;
   updatedBy?: string;
+  version?: string;
   estimatedTimeMinutes: number;
   materials: Material[];
   timer: TimerState;
@@ -194,7 +195,7 @@ export const DEFAULT_PERMISSIONS: Record<UserRole, PermissionConfig> = {
     canBlockOrder: true,
     canManageShortages: true,
     canResetReceptions: false,
-    canResetPreparation: false,
+    canResetPreparation: true,
     canExportData: true,
     canDeliverOrder: true,
     canAccessSettings: false,
@@ -202,11 +203,11 @@ export const DEFAULT_PERMISSIONS: Record<UserRole, PermissionConfig> = {
   warehouse: {
     canImport: false,
     canDeleteOrder: false,
-    canEditOrderDetails: false,
+    canEditOrderDetails: true,
     canBlockOrder: false,
     canManageShortages: false,
     canResetReceptions: false,
-    canResetPreparation: false,
+    canResetPreparation: true,
     canExportData: false,
     canDeliverOrder: false,
     canAccessSettings: false,
@@ -214,13 +215,15 @@ export const DEFAULT_PERMISSIONS: Record<UserRole, PermissionConfig> = {
   portal: {
     canImport: false,
     canDeleteOrder: false,
-    canEditOrderDetails: false,
+    canEditOrderDetails: true,
     canBlockOrder: false,
     canManageShortages: false,
     canResetReceptions: false,
-    canResetPreparation: false,
+    canResetPreparation: true,
     canExportData: false,
     canDeliverOrder: false,
     canAccessSettings: false,
   }
 };
+
+

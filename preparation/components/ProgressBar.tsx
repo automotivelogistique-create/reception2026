@@ -1,4 +1,4 @@
-import React, { memo } from "react";
+import React, { memo } from 'react';
 
 interface ProgressBarProps {
   progress: number;
@@ -6,20 +6,16 @@ interface ProgressBarProps {
   isBlocked: boolean;
 }
 
-export const ProgressBar = memo(({ progress, orderStatus, isBlocked }: {
-  progress: number;
-  orderStatus: string;
-  isBlocked: boolean;
-}) => (
+export const ProgressBar = memo(({ progress, orderStatus, isBlocked }: ProgressBarProps) => (
   <div className="flex items-center gap-2 sm:gap-3">
     <div className="flex-1 h-1.5 sm:h-2.5 bg-gray-100 rounded-full overflow-hidden">
       <div
         className={`h-full transition-all duration-500 ease-out ${
-          orderStatus === "cancelled"
-            ? "bg-slate-400"
+          orderStatus === 'cancelled'
+            ? 'bg-slate-400'
             : progress === 100
-            ? "bg-green-500"
-            : "bg-blue-600"
+            ? 'bg-green-500'
+            : 'bg-blue-600'
         }`}
         style={{ width: `${progress}%` }}
       />
@@ -30,4 +26,4 @@ export const ProgressBar = memo(({ progress, orderStatus, isBlocked }: {
   </div>
 ));
 
-ProgressBar.displayName = "ProgressBar";
+ProgressBar.displayName = 'ProgressBar';

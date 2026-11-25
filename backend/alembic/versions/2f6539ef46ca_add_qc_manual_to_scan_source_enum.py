@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 
 revision: str = '2f6539ef46ca'
-down_revision: Union[str, None] = '565e4b836655'
+down_revision: Union[str, None] = '002'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
@@ -24,3 +24,4 @@ def downgrade() -> None:
     op.execute("CREATE TYPE scansourceenum AS ENUM ('SCAN', 'MANUAL', 'CORRECTION')")
     op.execute("ALTER TABLE scanned_items ALTER COLUMN source TYPE scansourceenum USING source::text::scansourceenum")
     op.execute("DROP TYPE scansourceenum_old")
+

@@ -12,6 +12,8 @@ import { Messaging } from './components/Messaging';
 import { Login } from './components/Login';
 import { ManufacturingOrder, PreparationLog, TimerState, ShortageStatus, Material, ReceptionData, UserRole, PermissionConfig, DEFAULT_PERMISSIONS, User, OrderPriority, UserPreferences, ReplenishmentLog, GlobalSettings, Message, IgnoredMaterial } from './types';
 import { Boxes } from 'lucide-react';
+import { OrderRequestQueue } from './utils/requestQueue';
+import { ValidationLockProvider } from './contexts/ValidationLockContext';
 
 const ROLE_MAP: Record<string, UserRole> = {
   Administrateur: 'admin',
@@ -102,6 +104,9 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
   const sseErrorTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = React.useRef(true);
   const syncInProgressRef = React.useRef(false);
+  const pendingSavesRef = React.useRef<Set<string>>(new Set());
+  const orderVersionsRef = React.useRef<Record<string, string>>({});
+  const requestQueueRef = React.useRef(new OrderRequestQueue());
 
   // Adopte l'utilisateur OptiPick existant (si son username correspond à celui
   // de la plateforme) dès que la liste des utilisateurs est chargée.
@@ -128,11 +133,11 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
           const backendOrders = data.orders.map((newOrder: ManufacturingOrder) => {
             const localOrder = prevOrders.find(o => o.id === newOrder.id);
             if (!localOrder) return newOrder;
-            // PRÉSERVER l'état local pour les changements récents (< 8s) pour éviter
+            // PRÉSERVER l'état local pour les changements récents (< 3s) pour éviter
             // que le polling 3s écrase une validation/quantité avant la synchro backend
             const now = Date.now();
             const lastSave = lastLocalSaveTimestamp.current[newOrder.id] || 0;
-            const isRecentLocalChange = (now - lastSave) < 8000;
+            const isRecentLocalChange = (now - lastSave) < 3000;
             if (isRecentLocalChange) {
               return { ...newOrder, ...localOrder, timer: newOrder.timer };
             }
@@ -246,9 +251,9 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(ignoredMaterials)
       }).finally(() => {
-        setTimeout(() => { isSavingIgnoredRef.current = false; }, 1500);
+        setTimeout(() => { isSavingIgnoredRef.current = false; }, 3000);
       }).catch(e => console.error("Erreur sauvegarde exclusions", e));
-    }, 2000);
+    }, 3000);
     return () => clearTimeout(timer);
   }, [ignoredMaterials]);
 
@@ -256,7 +261,10 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
   useEffect(() => {
     mountedRef.current = true;
 
-    const events = new EventSource(`${apiBaseUrlRef.current}/events`);
+    const sseUrl = currentUser?.role === 'warehouse' && currentUser?.id
+      ? `${apiBaseUrlRef.current}/events?scope=mine&userId=${encodeURIComponent(currentUser.id)}`
+      : `${apiBaseUrlRef.current}/events`;
+    const events = new EventSource(sseUrl);
 
     events.addEventListener('connected', () => {
       if (!mountedRef.current) return;
@@ -284,7 +292,20 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
               const localOrder = prevOrders.find(o => o.id === newOrder.id);
               if (!localOrder) return newOrder;
 
-              // SMART MERGE: Pr�server r�f�rence si pas de changement significatif
+              // ── PROTECTION: Ne pas écraser un ordre avec save en vol ou récent ──
+              const isPending = pendingSavesRef.current.has(newOrder.id);
+              const now = Date.now();
+              const lastSave = lastLocalSaveTimestamp.current[newOrder.id] || 0;
+              const isRecentLocal = (now - lastSave) < 3000;
+              if (isPending || isRecentLocal) {
+                return {
+                  ...newOrder,
+                  materials: localOrder.materials,
+                  timer: localOrder.timer
+                };
+              }
+
+              // SMART MERGE: Pr�server r�f�rence si pas de changement significatif
               const hasSignificantChange =
                 localOrder.status !== newOrder.status ||
                 localOrder.assignedToUserId !== newOrder.assignedToUserId ||
@@ -308,7 +329,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
                   return false;
                 })();
 
-              if (!hasSignificantChange) return localOrder; // Pr�server r�f�rence !
+              if (!hasSignificantChange) return localOrder; // Pr�server r�f�rence !
 
               // Merge intelligent existant pour timer...
               const cu = currentUserRef.current;
@@ -434,6 +455,42 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
       if (attempt < retries - 1) await new Promise(r => setTimeout(r, 2000));
     }
     console.error("Échec sauvegarde OF après toutes les tentatives");
+  };
+
+  const saveOrderWithSnapshot = async (
+    updatedOrder: ManufacturingOrder,
+    previousOrder: ManufacturingOrder
+  ) => {
+    const orderId = updatedOrder.id;
+
+    // 1. Marquer comme "en vol"
+    pendingSavesRef.current.add(orderId);
+    lastLocalSaveTimestamp.current[orderId] = Date.now();
+
+    try {
+      const result = await requestQueueRef.current.enqueue(orderId, () =>
+        fetch(`${apiBaseUrlRef.current}/orders`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatedOrder)
+        })
+      );
+
+      if (result && result.ok) {
+        // Succès: enregistrer la version serveur
+        orderVersionsRef.current[orderId] = result.updatedAt;
+        lastLocalSaveTimestamp.current[orderId] = Date.now();
+      } else {
+        // Échec: rollback
+        console.error(`[SAVE] Échec sauvegarde OF ${orderId}, rollback`);
+        setOrders((prev) => prev.map((o) => (o.id === orderId ? previousOrder : o)));
+      }
+    } catch (e) {
+      console.error(`[SAVE] Erreur réseau OF ${orderId}:`, e);
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? previousOrder : o)));
+    } finally {
+      pendingSavesRef.current.delete(orderId);
+    }
   };
 
   const deleteOrderFromBackend = async (id: string, retries = 3) => {
@@ -822,6 +879,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
                 onUpdateQuantity={(oId, mId, q) => {
                   setOrders(prev => prev.map(order => {
                     if (order.id !== oId) return order;
+                    const previousOrder = order;
                     const mat = order.materials.find(m => m.id === mId);
                     if (!mat || !currentUser) return order;
                     const oldQty = mat.pickedQuantity || 0;
@@ -843,18 +901,19 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
                       return { ...m, pickedQuantity: q, history };
                     });
                     const updated = { ...order, materials: newMats };
-                    saveOrderToBackend(updated);
+                    saveOrderWithSnapshot(updated, previousOrder);
                     return updated;
                   }));
                 }}
                 onToggleValidateMaterial={(oId, mId) => {
                   setOrders(prev => prev.map(order => {
                     if (order.id !== oId) return order;
+                    const previousOrder = order;
                     const newMats = order.materials.map(m =>
                       m.id === mId ? { ...m, isValidated: !m.isValidated } : m
                     );
                     const updated = { ...order, materials: newMats };
-                    saveOrderToBackend(updated);
+                    saveOrderWithSnapshot(updated, previousOrder);
                     return updated;
                   }));
                 }}
@@ -863,6 +922,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
                     if (order.id !== oId) return order;
                     const mat = order.materials.find(m => m.id === mId);
                     if (!mat) return order;
+                    const previousOrder = order;
 
                     const isQuantityChange = u.quantity !== undefined && u.quantity !== mat.quantity;
 
@@ -885,7 +945,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
                           lastStartTime: undefined
                         }
                       };
-                      saveOrderToBackend(updatedOrder);
+                      saveOrderWithSnapshot(updatedOrder, previousOrder);
                       return updatedOrder;
                     } else {
                       // SAFEGUARD: Ensure no materials are lost during update
@@ -904,7 +964,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
                           newCount: updated.materials.length
                         });
                       }
-                      saveOrderToBackend(updated);
+                      saveOrderWithSnapshot(updated, previousOrder);
                       return updated;
                     }
                   }));
@@ -952,6 +1012,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
                 users={users}
                 currentUser={currentUser}
                 globalSettings={globalSettings}
+                pendingSavesRef={pendingSavesRef}
               />
             ) : (
               <div className="h-full flex flex-col items-center justify-center bg-white rounded-3xl border border-slate-100 shadow-sm p-12 text-center">
@@ -967,7 +1028,8 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
   };
 
   return (
-    <div className="h-screen flex flex-col bg-slate-50 font-sans text-slate-900 overflow-hidden">
+    <ValidationLockProvider>
+      <div className="h-screen flex flex-col bg-slate-50 font-sans text-slate-900 overflow-hidden">
       <Header onOpenImport={() => setIsImportModalOpen(true)} onOpenCreate={() => setIsCreateModalOpen(true)} currentView={currentView} onViewChange={(view) => { pauseMyRunningOrders(); if (view === 'picking') setSelectedOrderId(null); setCurrentView(view); }} orders={orders} messages={messages} currentUser={currentUser!} onLogout={onExit} canAccessSettings={myPermissions.canAccessSettings} canImport={myPermissions.canImport} onlyMobileNav={false} isRealtimeSynced={isRealtimeSynced} lastEventTs={lastEventTs} />
       <main className="flex-1 overflow-hidden pb-16 md:pb-0">{renderContent()}</main>
 
@@ -990,10 +1052,13 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
       />
 
     </div>
+    </ValidationLockProvider>
   );
 };
 
 export default PreparationModule;
+
+
 
 
 

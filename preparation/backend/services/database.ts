@@ -1,7 +1,16 @@
 import pg from 'pg';
 import dotenv from 'dotenv';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
-dotenv.config();
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+dotenv.config({ path: path.join(__dirname, '.env') });
+
+const DATA_DIR = path.join(__dirname, 'data');
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR);
 
 const pool = new pg.Pool({
   host: process.env.DB_SERVER || 'localhost',
@@ -15,6 +24,27 @@ const pool = new pg.Pool({
 
 // pg retourne les DECIMAL/NUMERIC en string par défaut → on les convertit en number
 pg.types.setTypeParser(1700, (val: string) => parseFloat(val));
+
+const getLocalFile = (name: string) => path.join(DATA_DIR, `${name}.json`);
+const readLocal = (name: string) => {
+  const file = getLocalFile(name);
+  if (!fs.existsSync(file)) return [];
+  try {
+    const content = fs.readFileSync(file, 'utf8');
+    return content.trim() ? JSON.parse(content) : [];
+  } catch (e) { console.error(`Error reading ${name}:`, e); return []; }
+};
+const readLocalObject = (name: string, defaultVal: any = {}) => {
+  const file = getLocalFile(name);
+  if (!fs.existsSync(file)) return defaultVal;
+  try {
+    const content = fs.readFileSync(file, 'utf8');
+    return content.trim() ? JSON.parse(content) : defaultVal;
+  } catch (e) { console.error(`Error reading ${name}:`, e); return defaultVal; }
+};
+const writeLocal = (name: string, data: any) => {
+  fs.writeFileSync(getLocalFile(name), JSON.stringify(data, null, 2));
+};
 
 export async function getPool(): Promise<pg.PoolClient> {
   const client = await pool.connect();
@@ -237,6 +267,158 @@ export async function syncAll(): Promise<{
     client.release();
   }
 }
+
+export async function syncAllForUser(userId: string): Promise<{
+  orders: any[];
+  users: any[];
+  messages: any[];
+  settings: any;
+  permissions: any;
+  ignored_materials: any;
+}> {
+  const client = await getPool();
+  try {
+    const usersResult = await client.query('SELECT * FROM "Users" ORDER BY username');
+    const users = usersResult.rows.map((u: any) => ({
+      ...u,
+      preferences: parseJsonField(u.preferences, undefined),
+    }));
+
+    const rows = await client.query(`
+      SELECT
+        o.*,
+        m.id AS "m_id",
+        m."materialCode",
+        m.designation,
+        m.quantity,
+        m."pickedQuantity",
+        m.unit,
+        m.location,
+        m."historyJson",
+        m."replenishedQuantity",
+        m."replenishmentHistoryJson",
+        m."abandonedQuantity",
+        m."abandonmentHistoryJson",
+        m."shortageStatus",
+        m."isShortageResolved",
+        m."receivedQuantity",
+        m."packageNumber",
+        m."isValidated"
+      FROM "ManufacturingOrders" o
+      LEFT JOIN "Materials" m ON m."orderId" = o.id
+      WHERE o."assignedToUserId" = $1
+      ORDER BY o."createdAt" DESC, m."materialCode" ASC, m.id ASC
+    `, [userId]);
+
+    const orders: any[] = [];
+    const byOrder = new Map<string, any>();
+    for (const row of rows.rows) {
+      const oid = row.id;
+      let order = byOrder.get(oid);
+      if (!order) {
+        order = {
+          id: row.id,
+          workOrderNumber: row.workOrderNumber,
+          productCode: row.productCode,
+          targetQuantity: row.targetQuantity,
+          status: row.status,
+          createdAt: row.createdAt,
+          estimatedTimeMinutes: row.estimatedTimeMinutes,
+          timer: parseJsonField(row.timerJson, { seconds: 0, status: 'idle' }),
+          isBlocked: row.isBlocked,
+          assignedToUserId: row.assignedToUserId,
+          priority: row.priority,
+          launchDate: row.launchDate,
+          uap: row.uap,
+          materials: [],
+        };
+        byOrder.set(oid, order);
+        orders.push(order);
+      }
+      if (row.m_id) {
+        order.materials.push({
+          id: row.m_id,
+          materialCode: row.materialCode,
+          designation: row.designation,
+          quantity: row.quantity,
+          pickedQuantity: row.pickedQuantity,
+          unit: row.unit,
+          location: row.location,
+          history: parseJsonField(row.historyJson, []),
+          replenishedQuantity: row.replenishedQuantity,
+          replenishmentHistory: parseJsonField(row.replenishmentHistoryJson, []),
+          abandonedQuantity: row.abandonedQuantity,
+          abandonmentHistory: parseJsonField(row.abandonmentHistoryJson, []),
+          shortageStatus: row.shortageStatus,
+          isShortageResolved: row.isShortageResolved,
+          receivedQuantity: row.receivedQuantity,
+          packageNumber: row.packageNumber,
+          isValidated: row.isValidated,
+        });
+      }
+    }
+
+    const messagesResult = await client.query('SELECT * FROM "Messages" ORDER BY timestamp ASC');
+    const messages = messagesResult.rows.map((m: any) => ({
+      id: m.id,
+      senderId: m.senderId,
+      receiverId: m.receiverId,
+      content: m.content,
+      type: m.type,
+      timestamp: m.timestamp,
+      isRead: m.isRead,
+    }));
+
+    const settingsResult = await client.query(
+      'SELECT "ConfigValue" FROM "AppConfig" WHERE "ConfigKey" = $1',
+      ['settings']
+    );
+    const settings = settingsResult.rows.length > 0
+      ? parseJsonField(settingsResult.rows[0].ConfigValue, {})
+      : {};
+
+    const permissionsResult = await client.query(
+      'SELECT "ConfigValue" FROM "AppConfig" WHERE "ConfigKey" = $1',
+      ['permissions']
+    );
+    const permissions = permissionsResult.rows.length > 0
+      ? parseJsonField(permissionsResult.rows[0].ConfigValue, {})
+      : {};
+
+    const ignoredResult = await client.query(
+      'SELECT "ConfigValue" FROM "AppConfig" WHERE "ConfigKey" = $1',
+      ['ignored_materials']
+    );
+    const ignored_materials = ignoredResult.rows.length > 0
+      ? parseJsonField(ignoredResult.rows[0].ConfigValue, [])
+      : [];
+
+    return { orders, users, messages, settings, permissions, ignored_materials };
+  } finally {
+    client.release();
+  }
+}
+
+export async function syncAllForUserJson(userId: string): Promise<{
+  orders: any[];
+  users: any[];
+  messages: any[];
+  settings: any;
+  permissions: any;
+  ignored_materials: any;
+}> {
+  const allOrders = readLocal('orders');
+  const filteredOrders = allOrders.filter((o: any) => o.assignedToUserId === userId);
+  return {
+    orders: filteredOrders,
+    users: readLocal('users'),
+    messages: readLocal('messages'),
+    settings: readLocalObject('settings', {}),
+    permissions: readLocalObject('permissions', {}),
+    ignored_materials: readLocal('ignored_materials'),
+  };
+}
+
 
 export async function upsertOrder(order: any): Promise<void> {
   const client = await getPool();

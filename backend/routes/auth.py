@@ -4,8 +4,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
 from models import User, RoleEnum
-from schemas import LoginRequest, LoginResponse
-from auth import verify_password, get_password_hash, create_access_token, get_current_user
+from schemas import LoginRequest, LoginResponse, RefreshRequest, RefreshResponse
+from auth import verify_password, get_password_hash, create_access_token, create_refresh_token, decode_token, get_current_user
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -24,8 +24,39 @@ async def login(request: LoginRequest, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Identifiants invalides")
 
     token = create_access_token(data={"sub": user.username, "role": user.role})
+    refresh_token = create_refresh_token(data={"sub": user.username})
     return LoginResponse(
         token=token,
+        refresh_token=refresh_token,
+        user={
+            "id": str(user.id),
+            "username": user.username,
+            "role": user.role.value if hasattr(user.role, 'value') else user.role,
+        }
+    )
+
+
+@router.post("/refresh", response_model=RefreshResponse)
+async def refresh_token(request: RefreshRequest, db: AsyncSession = Depends(get_db)):
+    payload = decode_token(request.refresh_token)
+    if not payload or payload.get("type") != "refresh":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token invalide ou expiré")
+
+    username = payload.get("sub")
+    if not username:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token invalide")
+
+    result = await db.execute(select(User).where(func.lower(User.username) == username.lower()))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Utilisateur introuvable")
+
+    access_token = create_access_token(data={"sub": user.username, "role": user.role})
+    new_refresh_token = create_refresh_token(data={"sub": user.username})
+
+    return RefreshResponse(
+        access_token=access_token,
+        refresh_token=new_refresh_token,
         user={
             "id": str(user.id),
             "username": user.username,

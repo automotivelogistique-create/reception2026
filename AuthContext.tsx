@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, ReactNode, useEffect, useRef, useCallback } from 'react';
 import { FeatureRight, DEFAULT_RIGHTS, Role, UserConfig, SystemConfig } from './types';
-import { api, setAuthToken, clearAuthToken, getAuthToken } from './services/api';
+import { api, setAuthToken, clearAuthToken, getAuthToken, setRefreshToken, clearRefreshToken } from './services/api';
 import { useSSE } from './hooks/useSSE';
 import { useToast } from './components/Toast';
 import { debounce } from './utils/debounce';
@@ -152,6 +152,28 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }, 300)
   );
 
+  // Définition de fetchUsers en premier
+  
+
+  const logout = useCallback(() => {
+    clearAuthToken();
+    clearRefreshToken();
+    setToken(null);
+    localStorage.removeItem('auth_user');
+    setUser(null);
+    setUserRole('Magasinier');
+  }, []);
+
+  // SSE real-time sync avec debounce déclarés avant useEffect
+  const debouncedFetchConfig = useRef(debounce(fetchSystemConfig, 1000));
+  const debouncedFetchRights = useRef(debounce(fetchRights, 1000));
+
+  useSSE({
+    onConfigChanged: () => debouncedFetchConfig.current(),
+    onRightsChanged: () => debouncedFetchRights.current(),
+  }, token, 60000);
+
+  // Initialisation synchronisée
   useEffect(() => {
     const token = getAuthToken();
     if (token) {
@@ -166,23 +188,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
     }
   }, []);
-
-  const logout = useCallback(() => {
-    clearAuthToken();
-    setToken(null);
-    localStorage.removeItem('auth_user');
-    setUser(null);
-    setUserRole('Magasinier');
-  }, []);
-
-  // SSE real-time sync avec debounce pour propager config et droits sans rafale
-  const debouncedFetchConfig = useRef(debounce(fetchSystemConfig, 1000));
-  const debouncedFetchRights = useRef(debounce(fetchRights, 1000));
-
-  useSSE({
-    onConfigChanged: () => debouncedFetchConfig.current(),
-    onRightsChanged: () => debouncedFetchRights.current(),
-  }, token, 60000);
 
   // Écoute de l'événement d'expiration de session émis par services/api.ts (code 401)
   useEffect(() => {
@@ -216,6 +221,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     try {
       const response = await api.auth.login(username, password);
       setAuthToken(response.token);
+      setRefreshToken(response.refresh_token);
       setToken(response.token);
       setUser(response.user.username);
       setUserRole(response.user.role as Role);

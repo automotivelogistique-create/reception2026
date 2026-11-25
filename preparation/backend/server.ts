@@ -44,6 +44,8 @@ const useSql = !!process.env.DB_SERVER;
 interface SSEClient {
   id: number;
   res: any;
+  scope?: string;
+  userId?: string;
 }
 let sseClients: SSEClient[] = [];
 let sseNextId = 1;
@@ -63,15 +65,15 @@ data: ${JSON.stringify(data)}
 const sseBroadcast = async (event: string, data?: any) => {
   let payload: any;
   
-  // Événements CRITIQUES : données complètes pour sync temps réel
+  // ï¿½vï¿½nements CRITIQUES : donnï¿½es complï¿½tes pour sync temps rï¿½el
   const fullDataEvents = ["orders", "users", "messages", "settings", "permissions", "ignored-materials"];
   
   if (fullDataEvents.includes(event)) {
-    // Données complètes pour sync temps réel
+    // Donnï¿½es complï¿½tes pour sync temps rï¿½el
     if (useSql) {
       try {
         const db = await import("./services/database.js");
-        payload = await db.syncAll(); // Données complètes
+        payload = await db.syncAll(); // Donnï¿½es complï¿½tes
       } catch (e) {
         console.error("syncAll failed:", e);
         payload = { event, timestamp: Date.now() };
@@ -87,13 +89,25 @@ const sseBroadcast = async (event: string, data?: any) => {
       };
     }
   } else {
-    // Événements légers (futurs)
+    // ï¿½vï¿½nements lï¿½gers (futurs)
     payload = data !== undefined ? data : { event, timestamp: Date.now() };
   }
   
-  // Envoi
+  // Envoi : pour les clients scopï¿½s (scope=mine), filtrer les ordres par utilisateur
   for (let i = sseClients.length - 1; i >= 0; i--) {
-    if (!sseSend(sseClients[i].res, event, payload)) {
+    const client = sseClients[i];
+    let clientPayload = payload;
+    
+    if (event === 'orders' && client.scope === 'mine' && client.userId && payload && payload.orders) {
+      clientPayload = {
+        ...payload,
+        orders: Array.isArray(payload.orders)
+          ? payload.orders.filter((o: any) => o.assignedToUserId === client.userId)
+          : payload.orders,
+      };
+    }
+    
+    if (!sseSend(client.res, event, clientPayload)) {
       sseClients.splice(i, 1);
     }
   }
@@ -111,9 +125,11 @@ app.get('/api/events', (req, res) => {
   });
 
   const clientId = sseNextId++;
-  const client: SSEClient = { id: clientId, res };
+  const scope = req.query.scope as string | undefined;
+  const userId = req.query.userId as string | undefined;
+  const client: SSEClient = { id: clientId, res, scope, userId };
   sseClients.push(client);
-  console.log(`SSE client ${clientId} connected (${sseClients.length} total)`);
+  console.log(`SSE client ${clientId} connected (${sseClients.length} total)${scope ? ` scope=${scope} userId=${userId}` : ''}`);
 
   // Send initial heartbeat
   sseSend(res, 'connected', { clientId });
@@ -197,7 +213,8 @@ app.post('/api/orders', async (req, res) => {
       else orders.push(req.body);
       writeLocal('orders', orders);
     }
-    res.sendStatus(200);
+    const updatedAt = new Date().toISOString();
+    res.status(200).json({ ok: true, id: req.body.id, updatedAt, version: updatedAt });
     sseBroadcast('orders');
   } catch (err: any) {
     console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
