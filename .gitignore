@@ -47,6 +47,13 @@ docker-images/
 # Opencode agent config
 .opencode/
 
+# Temporary test/utility files
+*.cjs
+*.html
+*.csv
+preparation/contexts/
+preparation/utils/
+
 # Python
 **/venv/
 **/__pycache__/
