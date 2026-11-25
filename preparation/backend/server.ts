@@ -46,6 +46,7 @@ interface SSEClient {
   res: any;
   scope?: string;
   userId?: string;
+  token?: string;
 }
 let sseClients: SSEClient[] = [];
 let sseNextId = 1;
@@ -62,24 +63,31 @@ data: ${JSON.stringify(data)}
   }
 };
 
-const sseBroadcast = async (event: string, data?: any) => {
+const sseBroadcast = async (event: string, data?: any, opts?: { scope?: string; userId?: string }) => {
   let payload: any;
-  
-  // �v�nements CRITIQUES : donn�es compl�tes pour sync temps r�el
+
+  // Événements CRITIQUES : données complètes pour sync temps réel
   const fullDataEvents = ["orders", "users", "messages", "settings", "permissions", "ignored-materials"];
-  
+
   if (fullDataEvents.includes(event)) {
-    // Donn�es compl�tes pour sync temps r�el
+    // Données complètes pour sync temps réel
     if (useSql) {
       try {
         const db = await import("./services/database.js");
-        payload = await db.syncAll(); // Donn�es compl�tes
+        // Pour scope=mine, charger uniquement les ordres de l'utilisateur concerné
+        const targetUserId = opts?.userId || (sseClients.find(c => c.scope === 'mine' && c.userId) as SSEClient | undefined)?.userId;
+        if (event === 'orders' && targetUserId) {
+          payload = await db.syncAllForUser(targetUserId);
+        } else {
+          payload = await db.syncAll();
+        }
       } catch (e) {
         console.error("syncAll failed:", e);
         payload = { event, timestamp: Date.now() };
       }
     } else {
-      payload = {
+      // Mode JSON local — filtrer les ordres côté client pour les clients scopés
+      const basePayload = {
         orders: readLocal("orders"),
         users: readLocal("users"),
         messages: readLocal("messages"),
@@ -87,17 +95,24 @@ const sseBroadcast = async (event: string, data?: any) => {
         permissions: readLocalObject("permissions", {}),
         ignored_materials: readLocal("ignored_materials")
       };
+      // Si un clientId spécifique est passé, pré-filtrer les ordres
+      if (opts?.scope === 'mine' && opts?.userId) {
+        const filteredOrders = basePayload.orders.filter((o: any) => o.assignedToUserId === opts.userId);
+        payload = { ...basePayload, orders: filteredOrders };
+      } else {
+        payload = basePayload;
+      }
     }
   } else {
-    // �v�nements l�gers (futurs)
+    // Événements légers (futurs)
     payload = data !== undefined ? data : { event, timestamp: Date.now() };
   }
-  
-  // Envoi : pour les clients scop�s (scope=mine), filtrer les ordres par utilisateur
+
+  // Envoi : pour les clients scopés (scope=mine), filtrer les ordres par utilisateur
   for (let i = sseClients.length - 1; i >= 0; i--) {
     const client = sseClients[i];
     let clientPayload = payload;
-    
+
     if (event === 'orders' && client.scope === 'mine' && client.userId && payload && payload.orders) {
       clientPayload = {
         ...payload,
@@ -106,7 +121,7 @@ const sseBroadcast = async (event: string, data?: any) => {
           : payload.orders,
       };
     }
-    
+
     if (!sseSend(client.res, event, clientPayload)) {
       sseClients.splice(i, 1);
     }
@@ -127,9 +142,10 @@ app.get('/api/events', (req, res) => {
   const clientId = sseNextId++;
   const scope = req.query.scope as string | undefined;
   const userId = req.query.userId as string | undefined;
-  const client: SSEClient = { id: clientId, res, scope, userId };
+  const token = req.query.token as string | undefined;
+  const client: SSEClient = { id: clientId, res, scope, userId, token };
   sseClients.push(client);
-  console.log(`SSE client ${clientId} connected (${sseClients.length} total)${scope ? ` scope=${scope} userId=${userId}` : ''}`);
+  console.log(`SSE client ${clientId} connected (${sseClients.length} total)${scope ? ` scope=${scope} userId=${userId}` : ''}${token ? ` token=${token?.substring(0, 12)}...` : ''}`);
 
   // Send initial heartbeat
   sseSend(res, 'connected', { clientId });
@@ -215,7 +231,7 @@ app.post('/api/orders', async (req, res) => {
     }
     const updatedAt = new Date().toISOString();
     res.status(200).json({ ok: true, id: req.body.id, updatedAt, version: updatedAt });
-    sseBroadcast('orders');
+    sseBroadcast('orders', undefined, req.body.assignedToUserId ? { scope: 'mine', userId: req.body.assignedToUserId } : undefined);
   } catch (err: any) {
     console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }
@@ -232,7 +248,7 @@ app.delete('/api/orders/:id', async (req, res) => {
       writeLocal('orders', orders);
     }
     res.sendStatus(200);
-    sseBroadcast('orders');
+    sseBroadcast('orders', undefined, req.body.assignedToUserId ? { scope: 'mine', userId: req.body.assignedToUserId } : undefined);
   } catch (err: any) {
     console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }
@@ -249,7 +265,7 @@ app.post('/api/messages', async (req, res) => {
       writeLocal('messages', messages);
     }
     res.sendStatus(201);
-    sseBroadcast('messages');
+    sseBroadcast('messages', undefined, req.body.senderId ? { scope: 'mine', userId: req.body.senderId } : undefined);
   } catch (err: any) {
     console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }
@@ -272,7 +288,7 @@ app.post('/api/messages/mark-read', async (req, res) => {
       writeLocal('messages', updated);
     }
     res.sendStatus(200);
-    sseBroadcast('messages');
+    sseBroadcast('messages', undefined, req.body.senderId ? { scope: 'mine', userId: req.body.senderId } : undefined);
   } catch (err: any) {
     console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
   }

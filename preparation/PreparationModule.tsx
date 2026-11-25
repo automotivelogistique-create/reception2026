@@ -13,6 +13,7 @@ import { Login } from './components/Login';
 import { ManufacturingOrder, PreparationLog, TimerState, ShortageStatus, Material, ReceptionData, UserRole, PermissionConfig, DEFAULT_PERMISSIONS, User, OrderPriority, UserPreferences, ReplenishmentLog, GlobalSettings, Message, IgnoredMaterial } from './types';
 import { Boxes } from 'lucide-react';
 import { OrderRequestQueue } from './utils/requestQueue';
+import { createOfflineQueue, setupAutoRetry, OfflineQueue, OfflineSaveEntry } from './utils/offlineQueue';
 import { ValidationLockProvider } from './contexts/ValidationLockContext';
 
 const ROLE_MAP: Record<string, UserRole> = {
@@ -107,6 +108,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
   const pendingSavesRef = React.useRef<Set<string>>(new Set());
   const orderVersionsRef = React.useRef<Record<string, string>>({});
   const requestQueueRef = React.useRef(new OrderRequestQueue());
+  const offlineQueueRef = React.useRef<OfflineQueue>(createOfflineQueue());
 
   // Adopte l'utilisateur OptiPick existant (si son username correspond à celui
   // de la plateforme) dès que la liste des utilisateurs est chargée.
@@ -434,6 +436,52 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
     };
   }, [apiBaseUrl]);
 
+  // === Offline Queue: flush pending saves on mount and online events ===
+  useEffect(() => {
+    const flushOfflineQueue = async () => {
+      if (!offlineQueueRef.current.isEmpty() && navigator.onLine) {
+        console.log('[OfflineQueue] Flushing', offlineQueueRef.current.getPending().length, 'pending saves...');
+        await offlineQueueRef.current.process(async (entry) => {
+          try {
+            const res = await fetch(`${apiBaseUrlRef.current}/orders`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(entry.orderSnapshot),
+            });
+            return res.ok;
+          } catch {
+            return false;
+          }
+        });
+      }
+    };
+
+    // Try to flush on mount (in case we reconnected without reload)
+    flushOfflineQueue();
+
+    // Auto-retry on online event
+    const cleanupAutoRetry = setupAutoRetry(
+      offlineQueueRef.current,
+      async (entry) => {
+        try {
+          const res = await fetch(`${apiBaseUrlRef.current}/orders`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(entry.orderSnapshot),
+          });
+          return res.ok;
+        } catch {
+          return false;
+        }
+      },
+      2000
+    );
+
+    return () => {
+      cleanupAutoRetry();
+    };
+  }, []);
+
   const saveOrderToBackend = async (order: ManufacturingOrder, retries = 3) => {
     // Enregistrer le timestamp AVANT la tentative de sauvegarde pour protéger
     // l'état local contre le polling syncFromBackend pendant la sauvegarde asynchrone
@@ -477,17 +525,29 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
       );
 
       if (result && result.ok) {
-        // Succès: enregistrer la version serveur
+        // Succès: enregistrer la version serveur et vider la file hors-ligne
         orderVersionsRef.current[orderId] = result.updatedAt;
         lastLocalSaveTimestamp.current[orderId] = Date.now();
+        offlineQueueRef.current.clearSuccess(orderId);
       } else {
-        // Échec: rollback
+        // Échec: rollback + persister dans la file hors-ligne
         console.error(`[SAVE] Échec sauvegarde OF ${orderId}, rollback`);
         setOrders((prev) => prev.map((o) => (o.id === orderId ? previousOrder : o)));
+        offlineQueueRef.current.enqueue(
+          orderId,
+          JSON.parse(JSON.stringify(updatedOrder)),
+          JSON.parse(JSON.stringify(previousOrder))
+        );
       }
     } catch (e) {
       console.error(`[SAVE] Erreur réseau OF ${orderId}:`, e);
       setOrders((prev) => prev.map((o) => (o.id === orderId ? previousOrder : o)));
+      // Persister dans la file hors-ligne pour retry ultérieur
+      offlineQueueRef.current.enqueue(
+        orderId,
+        JSON.parse(JSON.stringify(updatedOrder)),
+        JSON.parse(JSON.stringify(previousOrder))
+      );
     } finally {
       pendingSavesRef.current.delete(orderId);
     }

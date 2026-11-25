@@ -52,7 +52,6 @@ docker-images/
 *.html
 *.csv
 preparation/contexts/
-preparation/utils/
 
 # Python
 **/venv/
