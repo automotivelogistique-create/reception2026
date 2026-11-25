@@ -1,9 +1,8 @@
 import React, { useState, useMemo } from 'react';
-import { ReconciliationStatus, ScannedItem, SessionMetadata, AppMode, QualityRedListEntry } from '../types';
+import { ReconciliationStatus, ScannedItem, SessionMetadata, AppMode } from '../types';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { DesktopReceptionView } from './DesktopReceptionView';
 import { MobileReceptionView } from './MobileReceptionView';
-import { RedListInlinePanel } from './RedListInlinePanel';
 
 interface UiConfig {
   themeColor: string;
@@ -43,22 +42,13 @@ export interface ReceptionWorkspaceProps {
   onExitSession: () => void;
   onLogout: () => void;
   onQcDecision?: (scanId: string, qcStatus: 'approved' | 'rejected', details?: { nonConformityType?: string; decisionType?: string; rejectedQuantity?: number }) => void;
-  onRedListChanged?: () => void;
-  redList?: string[];
-  redListEntries?: QualityRedListEntry[];
   onReceptionFromQc?: (code: string, orderNumber: string | undefined, quantity: number, qcData?: { status: 'approved' | 'rejected'; conformingQuantity: number; nonConformingQuantity: number; procedure: { checks: any[]; startedAt: string; remarks: string } }) => void;
-  onCloseRedList?: (entryId: string) => void;
 }
 
 export const ReceptionWorkspace: React.FC<ReceptionWorkspaceProps> = (props) => {
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const [filterEcartOnly, setFilterEcartOnly] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const [showRedListPanel, setShowRedListPanel] = useState(false);
-
-  const handleRedListChanged = () => {
-    props.onRedListChanged?.();
-  };
 
   const filteredData = useMemo(
     () => filterEcartOnly
@@ -81,28 +71,18 @@ export const ReceptionWorkspace: React.FC<ReceptionWorkspaceProps> = (props) => 
         onToggleFilter={setFilterEcartOnly}
         showHistory={showHistory}
         onToggleHistory={setShowHistory}
-        onToggleRedListPanel={() => setShowRedListPanel(!showRedListPanel)}
       />
     );
   }
 
   return (
-    <>
-      {showRedListPanel && (
-        <RedListInlinePanel
-          invoiceItems={props.invoiceItems}
-          onChanged={handleRedListChanged}
-          onClose={() => setShowRedListPanel(false)}
-        />
-      )}
-      <DesktopReceptionView
-        {...props}
-        filteredData={filteredData}
-        anomalyCount={anomalyLines.length}
-        filterEcartOnly={filterEcartOnly}
-        onToggleFilter={setFilterEcartOnly}
-      />
-    </>
+    <DesktopReceptionView
+      {...props}
+      filteredData={filteredData}
+      anomalyCount={anomalyLines.length}
+      filterEcartOnly={filterEcartOnly}
+      onToggleFilter={setFilterEcartOnly}
+    />
   );
 };
 

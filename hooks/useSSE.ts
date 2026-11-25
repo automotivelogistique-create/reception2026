@@ -1,6 +1,7 @@
 ﻿import { useEffect, useRef, useCallback } from "react";
 import { debounce } from "../utils/debounce";
 import { getApiBase } from "../services/api";
+import { sendTokenToSW } from "../utils/serviceWorker";
 
 interface SSEHandlers {
   onSessionsChanged?: (sessionId?: string) => void;
@@ -150,7 +151,7 @@ export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs
     };
   }, []);
 
-  // Update interval if safetyPollMs changes (rare)
+// Update interval if safetyPollMs changes (rare)
   useEffect(() => {
     if (safetyTimerRef.current) {
       clearInterval(safetyTimerRef.current);
@@ -161,4 +162,11 @@ export function useSSE(handlers: SSEHandlers, token: string | null, safetyPollMs
       }, safetyPollMs);
     }
   }, [safetyPollMs]);
+
+  // Send token to service worker when it changes
+  useEffect(() => {
+    if (token) {
+      sendTokenToSW(token);
+    }
+  }, [token]);
 }

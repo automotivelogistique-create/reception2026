@@ -4,6 +4,7 @@ import { api, setAuthToken, clearAuthToken, getAuthToken, setRefreshToken, clear
 import { useSSE } from './hooks/useSSE';
 import { useToast } from './components/Toast';
 import { debounce } from './utils/debounce';
+import { clearTokenFromSW } from './utils/serviceWorker';
 
 interface AuthContextType {
   user: string | null;
@@ -158,6 +159,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const logout = useCallback(() => {
     clearAuthToken();
     clearRefreshToken();
+    clearTokenFromSW();
     setToken(null);
     localStorage.removeItem('auth_user');
     setUser(null);

@@ -89,7 +89,7 @@ export interface ReliquatLineDecision {
   verifiedAt?: string;
 }
 
-export type AppMode = 'RECEPTION' | 'DELIVERY' | 'PREPARATION';
+export type AppMode = 'RECEPTION' | 'DELIVERY' | 'PREPARATION' | 'QUALITY';
 
 export interface Client {
   id: string;

@@ -21,10 +21,9 @@ const ThirdPartyModal = lazy(() => import('./components/ThirdPartyModal'));
 const ModeSelectionScreen = lazy(() => import('./components/ModeSelectionScreen'));
 const ConfigurationScreen = lazy(() => import('./components/ConfigurationScreen'));
 const ReliquatReportPanel = lazy(() => import('./components/ReliquatReportPanel'));
-const RedListInlinePanel = lazy(() => import('./components/RedListInlinePanel'));
 const ReceptionWorkspace = lazy(() => import('./components/ReceptionWorkspace'));
-const QualityAdminPanel = lazy(() => import('./components/QualityAdminPanel'));
 const PreparationModule = lazy(() => import('./preparation/PreparationModule'));
+const QualityModule = lazy(() => import('./components/QualityModule'));
 const MainDashboard = lazy(() => import('./components/MainDashboard'));
 
 // Barrière étanche contre la ré-entrée du chargement initial des données
@@ -63,12 +62,6 @@ export default function App() {
   const [isValidated, setIsValidated] = useState(false);
   const [reliquatDecisions, setReliquatDecisions] = useState<Record<string, ReliquatLineDecision>>({});
   const [reliquatReportStatus, setReliquatReportStatus] = useState<'DRAFT' | 'FINALIZED'>('DRAFT');
-  const [redList, setRedList] = useState<string[]>([]);
-  const [redListEntries, setRedListEntries] = useState<QualityRedListEntry[]>([]);
-  const [redListRefreshKey, setRedListRefreshKey] = useState(0);
-  const [showRedListPanel, setShowRedListPanel] = useState(false);
-  const [showQualityAdminPage, setShowQualityAdminPage] = useState(false);
-  const redListFetched = useRef(false);
   const initialDataLoadedRef = useRef(false);
   const mountedRef = useRef(true);
 
@@ -346,17 +339,6 @@ export default function App() {
           scannedItems: [],
         })));
         setArticlesDb(articles.map(a => ({ code: a.code, weight: a.weight || 0 })));
-        setClientsDb(clients.map(c => ({ id: c.id, name: c.name, address: c.address || '', phone: c.phone || '', email: c.email || undefined })));
-        setSuppliersDb(suppliers.map(s => ({ id: s.id, name: s.name, address: s.address || '', phone: s.phone || '', email: s.email || undefined })));
-        if (!redListFetched.current) {
-          try {
-            const list = await api.quality.listRedList();
-            if (!mountedRef.current || abortController.signal.aborted) return;
-            setRedList(list.map(e => e.article_code.toUpperCase()));
-            setRedListEntries(list as QualityRedListEntry[]);
-            redListFetched.current = true;
-          } catch (_) {}
-        }
       } catch (err) {
         if (!abortController.signal.aborted) {
           console.error('Failed to load initial data:', err);
@@ -413,11 +395,6 @@ export default function App() {
       }));
       setInvoiceItems(items);
       setScannedItems(scans);
-      try {
-        const list = await api.quality.listRedList();
-        setRedList(list.map(e => e.article_code.toUpperCase()));
-        setRedListEntries(list as QualityRedListEntry[]);
-      } catch (_) {}
     } catch (err) {
       // Silent fail
     }
@@ -660,8 +637,8 @@ export default function App() {
 
     const refItem = invoiceItems.find(i => i.code === code);
 
-    const isQcRequired = redList.includes(code.toUpperCase());
-
+    // qc_required est maintenant déterminé par le backend via la réponse du scan
+    // On laisse requiresQC à false initialement, il sera mis à jour via la réponse API
     const newItem: ScannedItem = {
       id: Date.now().toString(),
       code: code,
@@ -673,8 +650,8 @@ export default function App() {
       timestamp: new Date(),
       source: 'SCAN',
       operator: user || 'Unknown',
-      requiresQC: isQcRequired,
-      qcStatus: isQcRequired ? 'pending' : undefined,
+      requiresQC: false,
+      qcStatus: undefined,
     };
 
     const snapshot = [...scannedItems];
@@ -693,14 +670,13 @@ export default function App() {
           palette_id: currentPalette || 'UNK',
           source: 'SCAN',
           operator: user || 'Unknown',
-          qc_required: isQcRequired,
-          qc_status: isQcRequired ? 'pending' : undefined,
+          // qc_required sera calculé côté backend et retourné dans la réponse
         }),
         snapshot,
         rollback: (s: ScannedItem[]) => setScannedItems(s),
       });
     }
-  }, [currentPalette, invoiceItems, user, isValidated, sessionMeta, scannedItems, enqueue, toast, redList]);
+  }, [currentPalette, invoiceItems, user, isValidated, sessionMeta, scannedItems, enqueue, toast]);
 
   const handleSaveExpected = (code: string, orderNumber: string | undefined, newExpected: number) => {
     const orderNum = orderNumber ?? '';
@@ -767,15 +743,6 @@ export default function App() {
       });
     }
   };
-
-  const handleRedListChanged = useCallback(() => {
-    console.log('[App] handleRedListChanged called - refreshing red list');
-    api.quality.listRedList().then(list => {
-      const codes = list.map(e => e.article_code.toUpperCase());
-      console.log('[App] Red list fetched:', codes);
-      setRedList(codes);
-    }).catch(err => console.error('[App] Red list fetch error:', err));
-  }, []);
 
   const handleQcDecision = useCallback(async (scanId: string, qcStatus: 'approved' | 'rejected', details?: {
     nonConformityType?: string; decisionType?: string; rejectedQuantity?: number;
@@ -947,18 +914,6 @@ export default function App() {
     }
   }, [sessionMeta, user, invoiceItems, scannedItems]);
 
-  const handleCloseRedList = useCallback(async (entryId: string) => {
-    try {
-      const updated = await api.quality.closeRedList(entryId);
-      setRedListEntries(prev => prev.map(e => e.id === entryId ? { ...e, status: 'CLOSED' } : e));
-      setRedList(prev => prev.filter(c => {
-        const e = redListEntries.find(re => re.id === entryId);
-        return e ? e.article_code.toUpperCase() !== c : true;
-      }));
-      toast('Article retire de la Liste Rouge', 'success');
-    } catch (_) {}
-  }, [redListEntries]);
-
   const handleValidation = async () => {
       if (isValidated) {
            if (window.confirm("Sauvegarder les mises a jour de cette session cloturee ?")) {
@@ -1113,34 +1068,17 @@ export default function App() {
     );
   }
 
+  // -- RENDER: QUALITY MODULE (isolé) --
+  if (appMode === 'QUALITY') {
+    return (
+      <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="animate-spin rounded-full h-12 w-12 border-4 border-rose-500 border-t-transparent"></div></div>}>
+        <QualityModule />
+      </Suspense>
+    );
+  }
+
   // -- RENDER: SESSION DASHBOARD (LIST) --
   if (!sessionMeta) {
-    if (showQualityAdminPage) {
-      return (
-        <div className="min-h-screen bg-slate-50 flex flex-col">
-          <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 shadow-sm z-20 relative">
-            <div className="flex items-center gap-2">
-              <div className={`${uiConfig.bgColor} p-1.5 rounded-lg`}>
-                <uiConfig.mainIcon size={20} className="text-white" />
-              </div>
-              <span className="font-bold text-lg text-slate-800">{uiConfig.headerTitle}</span>
-            </div>
-            <div className="flex items-center gap-3">
-              <button onClick={() => setShowQualityAdminPage(false)}
-                className="flex items-center gap-2 px-4 py-2 bg-white text-slate-700 border border-slate-200 rounded-xl font-bold text-sm hover:bg-slate-50 transition-colors">
-                <ArrowLeftRight size={16} /> Retour à l'accueil
-              </button>
-            </div>
-          </header>
-          <div className="flex-1 p-8 max-w-6xl mx-auto w-full">
-            <h1 className="text-2xl font-bold text-slate-900 mb-6">Gestion Liste Rouge Qualité</h1>
-            <Suspense fallback={<div className="p-8 text-center text-slate-500">Chargement panel qualité…</div>}>
-              <QualityAdminPanel />
-            </Suspense>
-          </div>
-        </div>
-      );
-    }
     return (
         <div className="min-h-screen bg-slate-50 flex flex-col">
             <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 shadow-sm z-20 relative">
@@ -1166,7 +1104,7 @@ export default function App() {
                         </button>
                     )}
                     {hasRight('manage_quality_red_list') && (
-                        <button onClick={() => setShowQualityAdminPage(true)} className="flex items-center gap-2 text-rose-600 hover:bg-rose-50 px-3 py-1.5 rounded-lg transition-colors text-sm font-medium">
+                        <button onClick={() => setAppMode('QUALITY')} className="flex items-center gap-2 text-rose-600 hover:bg-rose-50 px-3 py-1.5 rounded-lg transition-colors text-sm font-medium">
                             <ShieldAlert size={18} />
                             <span className="hidden md:inline">Liste Rouge</span>
                         </button>
@@ -1402,16 +1340,8 @@ export default function App() {
                   {sessionMeta.date}
               </p>
           </div>
-          
-           <div className="flex items-center gap-2 mt-3 md:mt-0">
-              <button onClick={() => setShowRedListPanel(!showRedListPanel)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors border ${
-                  showRedListPanel ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-rose-600 border-rose-200 hover:bg-rose-50'
-                }`}>
-                <ShieldAlert size={14} />
-                Liste Rouge {redList.length > 0 && <span className="ml-0.5">({redList.length})</span>}
-              </button>
 
+           <div className="flex items-center gap-2 mt-3 md:mt-0">
              {isValidated ? (
                  <span className="px-3 py-1.5 bg-emerald-100 text-emerald-700 font-bold rounded-lg border border-emerald-200 flex items-center gap-2 text-xs md:text-sm">
                      <CheckCheck size={16} /> Clôturé
@@ -1459,7 +1389,10 @@ export default function App() {
               onEditItem={(item) => {
                 if (!canEdit) return;
                 const code = item.item.code.toUpperCase();
-                const isQcBlocked = redList.includes(code) && !scannedItems.some(s =>
+                // Blocage QC : un article est bloqué s'il a requiresQC=true et n'a pas de quantité conforme validée
+                const isQcBlocked = scannedItems.some(s =>
+                  s.code.toUpperCase() === code && s.requiresQC && s.qcStatus !== 'approved'
+                ) && !scannedItems.some(s =>
                   s.code.toUpperCase() === code && s.qcStatus === 'approved' && (s.conformingQuantity ?? 0) > 0
                 );
                 if (!isQcBlocked) {
@@ -1470,15 +1403,11 @@ export default function App() {
               onSaveScannedDirect={handleSaveScannedDirect}
               onValidate={handleValidation}
               onExport={handleExport}
-              onRedListChanged={handleRedListChanged}
               onOpenReliquatReport={() => { setActiveTab(Tab.REPORT); setReliquatReportStatus('DRAFT'); }}
               onExitSession={handleExitSession}
               onLogout={handleLogout}
               onQcDecision={handleQcDecision}
-              redList={redList}
-              redListEntries={redListEntries}
               onReceptionFromQc={handleReceptionFromQc}
-onCloseRedList={handleCloseRedList}
               />
             </Suspense>
           )}
