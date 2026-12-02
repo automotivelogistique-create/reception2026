@@ -19,6 +19,7 @@ import { SyncStatusBadge } from '../components/SyncStatusBadge';
 import { generateId } from '../utils/idGenerator';
 import type { ManufacturingOrderRecord } from '../types/offline';
 import { ValidationLockProvider } from './contexts/ValidationLockContext';
+import { usePreparationSync } from '../hooks/usePreparationSync';
 
 const ROLE_MAP: Record<string, UserRole> = {
   Administrateur: 'admin',
@@ -79,8 +80,6 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [currentView, setCurrentView] = useState<'picking' | 'shortages' | 'dashboard' | 'settings' | 'messaging' | 'exclusions'>(platformRole === 'Magasinier' ? 'picking' : 'dashboard');
   const [isKioskMode, setIsKioskMode] = useState(false);
-  const [isRealtimeSynced, setIsRealtimeSynced] = useState(false);
-  const [lastEventTs, setLastEventTs] = useState(0);
 
   const [permissions, setPermissions] = useState<Record<UserRole, PermissionConfig>>(DEFAULT_PERMISSIONS);
   const [ignoredMaterials, setIgnoredMaterials] = useState<IgnoredMaterial[]>([]);
@@ -105,10 +104,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
   const lastLocalSaveTimestamp = React.useRef<Record<string, number>>({});
   const currentUserRef = React.useRef(currentUser);
   currentUserRef.current = currentUser;
-  const fallbackTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
-  const sseErrorTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = React.useRef(true);
-  const syncInProgressRef = React.useRef(false);
   const pendingSavesRef = React.useRef<Set<string>>(new Set());
   const orderVersionsRef = React.useRef<Record<string, string>>({});
   const requestQueueRef = React.useRef(new OrderRequestQueue());
@@ -207,10 +203,10 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
   syncFromBackendRef.current = syncFromBackend;
 
   useEffect(() => {
-    if (!mountedRef.current || syncInProgressRef.current) return;
-    syncInProgressRef.current = true;
-    syncFromBackendRef.current().finally(() => { syncInProgressRef.current = false; }).catch(e => 
-      console.error('[SYNC] init failed', { error: e.message, stack: e.stack })
+    if (!mountedRef.current) return;
+    console.log('[SYNC] init started');
+    syncFromBackendRef.current().catch(e =>
+      console.error('[SYNC] init failed', { error: e.message })
     );
   }, []);
 
@@ -263,184 +259,21 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
     return () => clearTimeout(timer);
   }, [ignoredMaterials]);
 
-  // === SSE (Server-Sent Events) for real-time sync ===
-  useEffect(() => {
-    mountedRef.current = true;
+  // === usePreparationSync hook - encapsulates SSE + fallback polling ===
+  const { syncStatus, metrics: syncMetrics, forceSync: forcePrepSync } = usePreparationSync({
+    apiBaseUrl,
+    currentUser,
+    lastLocalSaveTimestampRef: lastLocalSaveTimestamp,
+    pendingSavesRef: pendingSavesRef,
+    onOrdersSynced: setOrders,
+    onSettingsSynced: (s) => setGlobalSettings(prev => ({ ...prev, ...s })),
+    onUsersSynced: setUsers,
+    onPermissionsSynced: setPermissions,
+    onMessagesSynced: setMessages,
+    onIgnoredMaterialsSynced: setIgnoredMaterials,
+  });
 
-    const sseUrl = currentUser?.role === 'warehouse' && currentUser?.id
-      ? `${apiBaseUrlRef.current}/events?scope=mine&userId=${encodeURIComponent(currentUser.id)}`
-      : `${apiBaseUrlRef.current}/events`;
-    const events = new EventSource(sseUrl);
-
-    events.addEventListener('connected', () => {
-      if (!mountedRef.current) return;
-      setIsRealtimeSynced(true);
-      if (fallbackTimerRef.current) { clearInterval(fallbackTimerRef.current); fallbackTimerRef.current = null; }
-      if (sseErrorTimeoutRef.current) { clearTimeout(sseErrorTimeoutRef.current); sseErrorTimeoutRef.current = null; }
-    });
-
-    events.addEventListener('heartbeat', () => {
-      if (!mountedRef.current) return;
-      setIsRealtimeSynced(true);
-      if (fallbackTimerRef.current) { clearInterval(fallbackTimerRef.current); fallbackTimerRef.current = null; }
-      if (sseErrorTimeoutRef.current) { clearTimeout(sseErrorTimeoutRef.current); sseErrorTimeoutRef.current = null; }
-    });
-
-    events.addEventListener('orders', (e) => {
-      if (!mountedRef.current) return;
-      try {
-        const data = JSON.parse(e.data);
-        setLastEventTs(Date.now());
-        if (data && data.orders) {
-          setOrders(prevOrders => {
-            const backendIds = new Set(data.orders.map((o: ManufacturingOrder) => o.id));
-            const backendOrders = data.orders.map((newOrder: ManufacturingOrder) => {
-              const localOrder = prevOrders.find(o => o.id === newOrder.id);
-              if (!localOrder) return newOrder;
-
-              // ── PROTECTION: Ne pas écraser un ordre avec save en vol ou récent ──
-              const isPending = pendingSavesRef.current.has(newOrder.id);
-              const now = Date.now();
-              const lastSave = lastLocalSaveTimestamp.current[newOrder.id] || 0;
-              const isRecentLocal = (now - lastSave) < 3000;
-              if (isPending || isRecentLocal) {
-                return {
-                  ...newOrder,
-                  materials: localOrder.materials,
-                  timer: localOrder.timer
-                };
-              }
-
-              // SMART MERGE: Pr�server r�f�rence si pas de changement significatif
-              const hasSignificantChange =
-                localOrder.status !== newOrder.status ||
-                localOrder.assignedToUserId !== newOrder.assignedToUserId ||
-                localOrder.isBlocked !== newOrder.isBlocked ||
-                // Timer : seulement si changement significatif (>1s)
-                Math.abs((localOrder.timer?.seconds || 0) - (newOrder.timer?.seconds || 0)) > 1 ||
-                // Materials : comparer pickedQuantity et isValidated
-                localOrder.materials.length !== newOrder.materials.length ||
-                (() => {
-                  const localById = new Map(localOrder.materials.map(m => [m.id, m]));
-                  const newById = new Map(newOrder.materials.map(m => [m.id, m]));
-                  if (localById.size !== newById.size) return true;
-                  for (const [id, newMat] of newById) {
-                    const localMat = localById.get(id);
-                    if (!localMat) return true;
-                    if (newMat.pickedQuantity !== localMat.pickedQuantity ||
-                        newMat.isValidated !== localMat.isValidated) {
-                      return true;
-                    }
-                  }
-                  return false;
-                })();
-
-              if (!hasSignificantChange) return localOrder; // Pr�server r�f�rence !
-
-              // Merge intelligent existant pour timer...
-              const cu = currentUserRef.current;
-              const isCurrentUserOperating = cu && localOrder.assignedToUserId === cu.id;
-              const isLocallyActive = localOrder.timer && (localOrder.timer.status === 'running' || localOrder.timer.status === 'paused');
-              if (isCurrentUserOperating && isLocallyActive) return { ...newOrder, timer: localOrder.timer };
-              if (isCurrentUserOperating && localOrder.assignedToUserId !== newOrder.assignedToUserId) {
-                return { ...newOrder, assignedToUserId: localOrder.assignedToUserId };
-              }
-              return newOrder;
-            });
-            const localPendingOrders = prevOrders.filter(o => !backendIds.has(o.id));
-            return [...backendOrders, ...localPendingOrders];
-          });
-        }
-        if (data && data.settings) setGlobalSettings(prev => ({ ...prev, ...data.settings }));
-        if (data && data.users) setUsers(data.users);
-        if (data && data.messages) setMessages(data.messages);
-      } catch (err) { console.warn('SSE parse error:', err); }
-    });
-
-    events.addEventListener('users', (e) => {
-      if (!mountedRef.current) return;
-      try {
-        const data = JSON.parse(e.data);
-        setLastEventTs(Date.now());
-        if (data && data.users) setUsers(data.users);
-      } catch (err) { console.warn('SSE users error:', err); }
-    });
-
-    events.addEventListener('messages', (e) => {
-      if (!mountedRef.current) return;
-      try {
-        const data = JSON.parse(e.data);
-        setLastEventTs(Date.now());
-        if (data && data.messages) setMessages(data.messages);
-      } catch (err) { console.warn('SSE messages error:', err); }
-    });
-
-    events.addEventListener('settings', (e) => {
-      if (!mountedRef.current) return;
-      try {
-        const data = JSON.parse(e.data);
-        setLastEventTs(Date.now());
-        if (data && data.settings) setGlobalSettings(prev => ({ ...prev, ...data.settings }));
-      } catch (err) { console.warn('SSE settings error:', err); }
-    });
-
-    events.addEventListener('ignored-materials', (e) => {
-      if (!mountedRef.current) return;
-      if (isSavingIgnoredRef.current) return; // Skip if we're currently saving (prevents loop)
-      try {
-        const data = JSON.parse(e.data);
-        setLastEventTs(Date.now());
-        const ignored = (data as any).ignored_materials || data.ignoredMaterials || [];
-        if (Array.isArray(ignored)) {
-          // Deep comparison to prevent unnecessary updates
-          const current = ignoredMaterials;
-          const changed = current.length !== ignored.length ||
-            ignored.some((item, i) => item.code !== current[i]?.code ||
-              item.designation !== current[i]?.designation);
-          if (changed) setIgnoredMaterials(ignored);
-        }
-      } catch (err) { console.warn('SSE ignored-materials error:', err); }
-    });
-
-    events.addEventListener('permissions', (e) => {
-      if (!mountedRef.current) return;
-      try {
-        const data = JSON.parse(e.data);
-        setLastEventTs(Date.now());
-        if (data && data.permissions) setPermissions(data.permissions);
-      } catch (err) { console.warn('SSE permissions error:', err); }
-    });
-
-    events.onerror = () => {
-      if (!mountedRef.current) return;
-      setIsRealtimeSynced(false);
-      if (sseErrorTimeoutRef.current) { clearTimeout(sseErrorTimeoutRef.current); sseErrorTimeoutRef.current = null; }
-      sseErrorTimeoutRef.current = setTimeout(() => {
-        if (!mountedRef.current) return;
-        console.warn('SSE connection lost, enabling fallback polling (30s)');
-        if (!fallbackTimerRef.current) {
-          fallbackTimerRef.current = setInterval(() => {
-            if (!mountedRef.current || syncInProgressRef.current) return;
-            syncInProgressRef.current = true;
-            syncFromBackendRef.current().finally(() => { syncInProgressRef.current = false; }).catch(e => 
-              console.error('[SYNC] fallback failed', { error: e.message })
-            );
-          }, 30000);
-        }
-      }, 15000); // 15s debounce before enabling fallback polling
-    };
-
-    return () => {
-      mountedRef.current = false;
-      events.close();
-      if (fallbackTimerRef.current) clearInterval(fallbackTimerRef.current);
-      if (sseErrorTimeoutRef.current) clearTimeout(sseErrorTimeoutRef.current);
-      fallbackTimerRef.current = null;
-      sseErrorTimeoutRef.current = null;
-    };
-  }, [apiBaseUrl]);
-
-  // === Dexie offline recovery: rehydrate manufacturingOrders from IndexedDB on mount ===
+// === Dexie offline recovery: rehydrate manufacturingOrders from IndexedDB on mount ===
   useEffect(() => {
     if (!navigator.onLine) return; // No point recovering while offline — let server handle it
     void db.manufacturingOrders.toArray().then(localOrders => {
@@ -1129,9 +962,9 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
   return (
     <ValidationLockProvider>
       <div className="h-screen flex flex-col bg-slate-50 font-sans text-slate-900 overflow-hidden">
-      <Header onOpenImport={() => setIsImportModalOpen(true)} onOpenCreate={() => setIsCreateModalOpen(true)} currentView={currentView} onViewChange={(view) => { pauseMyRunningOrders(); if (view === 'picking') setSelectedOrderId(null); setCurrentView(view); }} orders={orders} messages={messages} currentUser={currentUser!} onLogout={onExit} canAccessSettings={myPermissions.canAccessSettings} canImport={myPermissions.canImport} onlyMobileNav={false} isRealtimeSynced={isRealtimeSynced} lastEventTs={lastEventTs} />
+      <Header onOpenImport={() => setIsImportModalOpen(true)} onOpenCreate={() => setIsCreateModalOpen(true)} currentView={currentView} onViewChange={(view) => { pauseMyRunningOrders(); if (view === 'picking') setSelectedOrderId(null); setCurrentView(view); }} orders={orders} messages={messages} currentUser={currentUser!} onLogout={onExit} canAccessSettings={myPermissions.canAccessSettings} canImport={myPermissions.canImport} onlyMobileNav={false} isRealtimeSynced={syncStatus === 'connected'} lastEventTs={syncMetrics.lastEventAt || 0} />
       <div className="flex items-center px-4 py-1 bg-slate-100 border-b border-slate-200">
-        <SyncStatusBadge />
+        <SyncStatusBadge sseState={{ status: syncStatus, metrics: syncMetrics }} className="ml-auto" />
         {syncState.pendingCount > 0 && (
           <button
             onClick={() => syncActions.forceSync()}
