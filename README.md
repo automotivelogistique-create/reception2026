@@ -4,6 +4,116 @@ Application full-stack de gestion logistique pour le pointage de produits finis,
 
 ---
 
+## 🚀 Quick Start — Déploiement en 5 minutes
+
+### Prérequis
+
+- [Docker](https://docs.docker.com/get-docker/) ≥ 24.x
+- [Docker Compose V2](https://docs.docker.com/compose/install/) intégré (`docker compose` — pas `docker-compose`)
+- ~1 Go d'espace disque
+
+### Lancement complet (première installation)
+
+```bash
+# 1. Cloner le projet
+git clone <repo-url>
+cd reception2026-main
+
+# 2. Copier la configuration par défaut
+cp .env.example .env
+
+# 3. Construire et démarrer tous les services
+docker compose up -d --build
+
+# 4. Seed la base avec les données de démonstration
+docker compose exec -T postgres psql \
+  -U logistique -d logistique_db \
+  -f seed_data.sql
+
+docker compose exec -T postgres psql \
+  -U logistique -d logistique_db \
+  -f seed_preparation.sql
+```
+
+### Vérifier que tout tourne
+
+```bash
+# Statut des containers
+docker compose ps
+
+# Health du backend (doit retourner {"status":"ok"})
+curl http://localhost:8080/api/health
+
+# Documentation Swagger / Redoc
+open http://localhost:8080/docs
+open http://localhost:8080/redoc
+```
+
+### Identifiants par défaut
+
+| Rôle | Username | Mot de passe |
+|------|----------|-------------|
+| Administrateur | `admin` | `admin` |
+| Magasinier | `magasinier` | `1234` |
+| Superviseur | `superviseur` | `1234` |
+
+> Le compte admin est créé automatiquement au premier démarrage si la table Users est vide (via `seedAdminUser()` dans prep-backend). Pour le module Réception, utiliser `POST /api/auth/seed` avec un body JSON : `{"username":"admin","password":"admin","role":"admin"}`.
+
+### Ports exposés
+
+| Service | Port hôte | URL |
+|---------|-----------|-----|
+| Frontend (Nginx) | **8080** | http://localhost:8080 |
+| Backend API (développement) | 8000 | http://localhost:8000 |
+| Prep Backend (Préparation OF) | 3025 | http://localhost:3025 |
+
+Changer le port frontend : éditer `.env` → `FRONTEND_PORT=8080` puis `docker compose up -d`.
+
+### Commandes usuelles
+
+```bash
+# Redémarrer tout
+docker compose restart
+
+# Voir les logs combinés
+docker compose logs -f
+
+# Logs d'un service spécifique
+docker compose logs -f backend
+docker compose logs -f prep-backend
+
+# Arrêter sans supprimer les données (les volumes persistent)
+docker compose down
+
+# Arrêter et tout effacer (réinitialisation complète — supprime pgdata)
+docker compose down -v
+
+# Reconstruire après modification des sources
+docker compose build
+docker compose up -d --no-deps backend
+```
+
+### Stack Docker
+
+| Service | Image | Rôle |
+|---------|-------|------|
+| `postgres` | postgres:16-alpine | Base PostgreSQL partagée (Réception + Préparation) |
+| `backend` | logistique/backend:latest | API FastAPI — module Réception/Livraison |
+| `prep-backend` | logistique/prep:latest | API Node/Express — module Préparation OF |
+| `nginx` | logistique/nginx:latest | Reverse proxy — sert le frontend statique + proxye les APIs |
+| `backup` | postgres:16-alpine | Backup quotidien automatique (rétention 7 jours) |
+
+### Structure des données
+
+La base shared (`logistique_db`) contient les tables des deux modules :
+
+- **Réception** : `users`, `role_rights`, `clients`, `suppliers`, `articles`, `sessions`, `scanned_items`, `invoice_items`, `system_config`, `custom_kpis`, `quality_red_list`
+- **Préparation** : `"Users"`, `"ManufacturingOrders"`, `"Materials"`, `"Messages"`, `"AppConfig"`
+
+Les seeds créent des données de démonstration réalistes (5 clients, 5 fournisseurs, 10 articles, 3 users préparation, 5 commandes OF avec leurs matériaux).
+
+---
+
 ## Introduction
 
 Cette application permet aux opérateurs de **scanner des articles** (via un lecteur de codes-barres ou une saisie manuelle), de les **réconcilier automatiquement** avec une liste de colisage (packing list), et de **visualiser en direct** les écarts, les anomalies et la progression. Elle supporte deux modes métier : **Réception** (marchandises entrantes fournisseur) et **Livraison** (expéditions client avec gestion de palettes).
