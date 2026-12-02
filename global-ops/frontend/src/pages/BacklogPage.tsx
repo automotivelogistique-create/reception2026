@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '@/services/api'
 import type { BacklogItem, BacklogStats } from '@/types'
 import StatBadge from '@/components/shared/StatBadge'
+import db from '../services/db'
 
 const statusVariant: Record<string, 'primary' | 'success' | 'danger' | 'default'> = {
   'Critical Delay': 'danger',
@@ -18,10 +19,37 @@ export default function BacklogPage() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    Promise.all([api.backlog.list(), api.backlog.stats()])
-      .then(([b, s]) => { setItems(b); setStats(s) })
-      .finally(() => setLoading(false))
-  }, [])
+    const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+    let mounted = true;
+
+    const loadCache = async () => {
+      try {
+        const [cItems, cStats] = await Promise.all([
+          db.cache.get('backlog-items'),
+          db.cache.get('backlog-stats'),
+        ]);
+        const now = Date.now();
+        if (cItems && now - cItems.last_updated < CACHE_TTL) setItems(cItems.data as BacklogItem[]);
+        if (cStats && now - cStats.last_updated < CACHE_TTL) setStats(cStats.data as BacklogStats);
+      } catch {}
+    };
+
+    void loadCache();
+
+    // Fetch fresh data in background and update cache
+    void Promise.all([
+      api.backlog.list().then(data => {
+        if (mounted) { setItems(data); void db.cache.put({ key: 'backlog-items', entity_type: 'backlog_item', data, last_updated: Date.now() }); }
+      }),
+      api.backlog.stats().then(data => {
+        if (mounted) { setStats(data); void db.cache.put({ key: 'backlog-stats', entity_type: 'order', data, last_updated: Date.now() }); }
+      }),
+    ]).finally(() => {
+      if (mounted) setLoading(false);
+    });
+
+    return () => { mounted = false; };
+  }, []);
 
   const toggleSelect = (id: number) => {
     setSelected(prev => {

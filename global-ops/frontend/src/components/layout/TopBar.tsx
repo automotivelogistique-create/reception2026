@@ -1,8 +1,15 @@
+import { useOfflineSync } from '../../hooks/useOfflineSync'
+
 interface TopBarProps {
   title: string
 }
 
 export default function TopBar({ title }: TopBarProps) {
+  const { online, pendingCount, syncError } = useOfflineSync()
+
+  const dotColor = syncError ? '#ef4444' : !online ? '#eab308' : '#22c55e'
+  const badgeText = syncError ? 'Sync Error' : !online ? `Offline${pendingCount > 0 ? ` (${pendingCount})` : ''}` : 'Online'
+
   return (
     <header className="h-16 bg-surface border-b border-outline-variant flex items-center justify-between px-6 shrink-0">
       <div className="flex items-center gap-4">
@@ -18,6 +25,16 @@ export default function TopBar({ title }: TopBarProps) {
       </div>
 
       <div className="flex items-center gap-2">
+        {badgeText && (
+          <span
+            className="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full text-white"
+            style={{ backgroundColor: dotColor }}
+            title={badgeText}
+          >
+            <span className="w-2 h-2 rounded-full bg-white opacity-80" />
+            {badgeText}
+          </span>
+        )}
         <button className="w-9 h-9 flex items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-high transition-colors">
           <span className="material-symbols-outlined text-[22px]">notifications</span>
         </button>

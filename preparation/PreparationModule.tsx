@@ -13,7 +13,11 @@ import { Login } from './components/Login';
 import { ManufacturingOrder, PreparationLog, TimerState, ShortageStatus, Material, ReceptionData, UserRole, PermissionConfig, DEFAULT_PERMISSIONS, User, OrderPriority, UserPreferences, ReplenishmentLog, GlobalSettings, Message, IgnoredMaterial } from './types';
 import { Boxes } from 'lucide-react';
 import { OrderRequestQueue } from './utils/requestQueue';
-import { createOfflineQueue, setupAutoRetry, OfflineQueue, OfflineSaveEntry } from './utils/offlineQueue';
+import { db } from '../services/db';
+import { useOfflineSync } from '../hooks/useOfflineSync';
+import { SyncStatusBadge } from '../components/SyncStatusBadge';
+import { generateId } from '../utils/idGenerator';
+import type { ManufacturingOrderRecord } from '../types/offline';
 import { ValidationLockProvider } from './contexts/ValidationLockContext';
 
 const ROLE_MAP: Record<string, UserRole> = {
@@ -108,7 +112,7 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
   const pendingSavesRef = React.useRef<Set<string>>(new Set());
   const orderVersionsRef = React.useRef<Record<string, string>>({});
   const requestQueueRef = React.useRef(new OrderRequestQueue());
-  const offlineQueueRef = React.useRef<OfflineQueue>(createOfflineQueue());
+  const [syncState, syncActions] = useOfflineSync();
 
   // Adopte l'utilisateur OptiPick existant (si son username correspond à celui
   // de la plateforme) dès que la liste des utilisateurs est chargée.
@@ -436,50 +440,41 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
     };
   }, [apiBaseUrl]);
 
-  // === Offline Queue: flush pending saves on mount and online events ===
+  // === Dexie offline recovery: rehydrate manufacturingOrders from IndexedDB on mount ===
   useEffect(() => {
-    const flushOfflineQueue = async () => {
-      if (!offlineQueueRef.current.isEmpty() && navigator.onLine) {
-        console.log('[OfflineQueue] Flushing', offlineQueueRef.current.getPending().length, 'pending saves...');
-        await offlineQueueRef.current.process(async (entry) => {
-          try {
-            const res = await fetch(`${apiBaseUrlRef.current}/orders`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(entry.orderSnapshot),
-            });
-            return res.ok;
-          } catch {
-            return false;
-          }
+    if (!navigator.onLine) return; // No point recovering while offline — let server handle it
+    void db.manufacturingOrders.toArray().then(localOrders => {
+      if (localOrders.length > 0 && mountedRef.current) {
+        console.log(`[OfflineRecovery] Restored ${localOrders.length} local OF snapshots`);
+        setOrders(prev => {
+          const backendIds = new Set(prev.map(o => o.id));
+          const merged = localOrders
+            .filter(lo => !backendIds.has(lo.id)) // skip orders already from server
+            .map(lo => ({
+              ...lo,
+              id: lo.id,
+              workOrderNumber: lo.workOrderNumber || '',
+              status: (lo.status as any) || 'pending',
+              assignedToUserId: lo.assignedToUserId || '',
+              materials: lo.materials || [],
+              timer: lo.timer || { seconds: 0, status: 'paused' },
+              updated_at: lo.updated_at,
+            }));
+          return [...prev, ...merged];
         });
       }
+    }).catch(e => console.error('[OfflineRecovery] Failed', e));
+
+    // Auto-drain queued mutations when online
+    const drainOnOnline = () => {
+      if (navigator.onLine && syncActions) {
+        void syncActions.forceSync().catch(e => console.error('[OfflineDrain] Error', e));
+      }
     };
-
-    // Try to flush on mount (in case we reconnected without reload)
-    flushOfflineQueue();
-
-    // Auto-retry on online event
-    const cleanupAutoRetry = setupAutoRetry(
-      offlineQueueRef.current,
-      async (entry) => {
-        try {
-          const res = await fetch(`${apiBaseUrlRef.current}/orders`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(entry.orderSnapshot),
-          });
-          return res.ok;
-        } catch {
-          return false;
-        }
-      },
-      2000
-    );
-
-    return () => {
-      cleanupAutoRetry();
-    };
+    window.addEventListener('online', drainOnOnline);
+    // Initial drain attempt
+    if (navigator.onLine) drainOnOnline();
+    return () => window.removeEventListener('online', drainOnOnline);
   }, []);
 
   const saveOrderToBackend = async (order: ManufacturingOrder, retries = 3) => {
@@ -525,29 +520,73 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
       );
 
       if (result && result.ok) {
-        // Succès: enregistrer la version serveur et vider la file hors-ligne
+        // Succès: enregistrer la version serveur et écrire snapshot local dans Dexie
         orderVersionsRef.current[orderId] = result.updatedAt;
         lastLocalSaveTimestamp.current[orderId] = Date.now();
-        offlineQueueRef.current.clearSuccess(orderId);
+        void db.manufacturingOrders.put({
+          id: orderId,
+          workOrderNumber: updatedOrder.workOrderNumber || '',
+          status: updatedOrder.status as any || 'pending',
+          assignedToUserId: updatedOrder.assignedToUserId || '',
+          updated_at: Date.now(),
+          materials: updatedOrder.materials,
+          timer: updatedOrder.timer,
+        });
       } else {
-        // Échec: rollback + persister dans la file hors-ligne
+        // Échec: rollback + persister mutation dans Dexie pour retry via SyncEngine
         console.error(`[SAVE] Échec sauvegarde OF ${orderId}, rollback`);
         setOrders((prev) => prev.map((o) => (o.id === orderId ? previousOrder : o)));
-        offlineQueueRef.current.enqueue(
-          orderId,
-          JSON.parse(JSON.stringify(updatedOrder)),
-          JSON.parse(JSON.stringify(previousOrder))
-        );
+        void syncActions.enqueueMutation({
+          type: 'order_save',
+          entity_type: 'manufacturing_order',
+          entity_id: orderId,
+          http_method: 'POST',
+          endpoint: '/orders',
+          route: 'express',
+          payload: JSON.parse(JSON.stringify(updatedOrder)),
+        });
+        // also persist snapshot for local recovery
+        void db.manufacturingOrders.add({
+          id: orderId,
+          workOrderNumber: updatedOrder.workOrderNumber || '',
+          status: updatedOrder.status as any || 'pending',
+          assignedToUserId: updatedOrder.assignedToUserId || '',
+          updated_at: Date.now(),
+          materials: updatedOrder.materials,
+          timer: updatedOrder.timer,
+        }).catch(() => {}); // ignore duplicate key — will update below
+        void db.manufacturingOrders.put({
+          id: orderId,
+          workOrderNumber: updatedOrder.workOrderNumber || '',
+          status: updatedOrder.status as any || 'pending',
+          assignedToUserId: updatedOrder.assignedToUserId || '',
+          updated_at: Date.now(),
+          materials: updatedOrder.materials,
+          timer: updatedOrder.timer,
+        });
       }
     } catch (e) {
       console.error(`[SAVE] Erreur réseau OF ${orderId}:`, e);
       setOrders((prev) => prev.map((o) => (o.id === orderId ? previousOrder : o)));
-      // Persister dans la file hors-ligne pour retry ultérieur
-      offlineQueueRef.current.enqueue(
-        orderId,
-        JSON.parse(JSON.stringify(updatedOrder)),
-        JSON.parse(JSON.stringify(previousOrder))
-      );
+      // Persister mutation dans Dexie pour retry ultérieur via SyncEngine
+      void syncActions.enqueueMutation({
+        type: 'order_save',
+        entity_type: 'manufacturing_order',
+        entity_id: orderId,
+        http_method: 'POST',
+        endpoint: '/orders',
+        route: 'express',
+        payload: JSON.parse(JSON.stringify(updatedOrder)),
+      });
+      void db.manufacturingOrders.put({
+        id: orderId,
+        workOrderNumber: updatedOrder.workOrderNumber || '',
+        status: updatedOrder.status as any || 'pending',
+        assignedToUserId: updatedOrder.assignedToUserId || '',
+        updated_at: Date.now(),
+        materials: updatedOrder.materials,
+        timer: updatedOrder.timer,
+      });
     } finally {
       pendingSavesRef.current.delete(orderId);
     }
@@ -1091,6 +1130,18 @@ export const PreparationModule: React.FC<PreparationModuleProps> = ({ serverUrl:
     <ValidationLockProvider>
       <div className="h-screen flex flex-col bg-slate-50 font-sans text-slate-900 overflow-hidden">
       <Header onOpenImport={() => setIsImportModalOpen(true)} onOpenCreate={() => setIsCreateModalOpen(true)} currentView={currentView} onViewChange={(view) => { pauseMyRunningOrders(); if (view === 'picking') setSelectedOrderId(null); setCurrentView(view); }} orders={orders} messages={messages} currentUser={currentUser!} onLogout={onExit} canAccessSettings={myPermissions.canAccessSettings} canImport={myPermissions.canImport} onlyMobileNav={false} isRealtimeSynced={isRealtimeSynced} lastEventTs={lastEventTs} />
+      <div className="flex items-center px-4 py-1 bg-slate-100 border-b border-slate-200">
+        <SyncStatusBadge />
+        {syncState.pendingCount > 0 && (
+          <button
+            onClick={() => syncActions.forceSync()}
+            className="ml-2 px-3 py-1 bg-blue-500 text-white text-xs rounded-full hover:bg-blue-600 transition-colors flex items-center gap-1"
+            title="Synchroniser les opérations en attente"
+          >
+            <span>↻</span> Sync({syncState.pendingCount})
+          </button>
+        )}
+      </div>
       <main className="flex-1 overflow-hidden pb-16 md:pb-0">{renderContent()}</main>
 
       {/* MODALS */}

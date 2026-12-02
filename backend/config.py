@@ -13,14 +13,12 @@ class Settings(BaseSettings):
     log_level: str = "info"
     cors_origins: str = "http://localhost:3000,http://localhost:8080,http://127.0.0.1:3000,http://127.0.0.1:8080,http://192.168.100.107:8080"
 
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
-
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         # Parse CORS_ORIGINS from env if provided (comma-separated)
-# CORS_ORIGINS is now a string, parsed in __init__
+        cors_env = os.environ.get('CORS_ORIGINS', '').strip()
+        if cors_env:
+            self.cors_origins = cors_env
 
 
 @lru_cache()

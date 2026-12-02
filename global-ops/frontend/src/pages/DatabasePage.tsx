@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '@/services/api'
 import type { Article, Client, ProductionLine } from '@/types'
 import StatBadge from '@/components/shared/StatBadge'
+import db from '../services/db'
 
 type Tab = 'articles' | 'clients' | 'production-units'
 
@@ -25,10 +26,43 @@ export default function DatabasePage() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    Promise.all([api.articles.list(), api.clients.list(), api.productionLines.list()])
-      .then(([a, c, p]) => { setArticles(a); setClients(c); setProductionUnits(p) })
-      .finally(() => setLoading(false))
-  }, [])
+    const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+    let mounted = true;
+
+    const loadData = async () => {
+      // Check cache first
+      try {
+        const [cArt, cCli, cPln] = await Promise.all([
+          db.cache.get('articles'),
+          db.cache.get('clients'),
+          db.cache.get('production-units'),
+        ]);
+        const now = Date.now();
+        if (cArt && now - cArt.last_updated < CACHE_TTL) setArticles(cArt.data as Article[]);
+        if (cCli && now - cCli.last_updated < CACHE_TTL) setClients(cCli.data as Client[]);
+        if (cPln && now - cPln.last_updated < CACHE_TTL) setProductionUnits(cPln.data as ProductionLine[]);
+      } catch {}
+    };
+
+    void loadData();
+
+    // Fetch fresh data in background and update cache
+    void Promise.all([
+      api.articles.list().then(data => {
+        if (mounted) { setArticles(data); void db.cache.put({ key: 'articles', entity_type: 'article', data, last_updated: Date.now() }); }
+      }),
+      api.clients.list().then(data => {
+        if (mounted) { setClients(data); void db.cache.put({ key: 'clients', entity_type: 'client', data, last_updated: Date.now() }); }
+      }),
+      api.productionLines.list().then(data => {
+        if (mounted) { setProductionUnits(data); void db.cache.put({ key: 'production-units', entity_type: 'production_line', data, last_updated: Date.now() }); }
+      }),
+    ]).finally(() => {
+      if (mounted) setLoading(false);
+    });
+
+    return () => { mounted = false; };
+  }, []);
 
   if (loading) return <div className="flex items-center justify-center h-64"><span className="material-symbols-outlined animate-spin">sync</span></div>
 

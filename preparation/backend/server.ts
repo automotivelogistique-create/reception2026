@@ -14,6 +14,31 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
+// ── In-memory idempotency store (TTL 30 s) ──────────────────────────────────
+type IdemEntry = [number, any];
+const _idemStore = new Map<string, [IdemEntry, number]>(); // key → [[status, body], expiryMs]
+const IDEM_TTL_MS = 30_000;
+
+const getIdemKey = (req: any): string | null =>
+  req.headers['idempotency-key'] ?? req.headers['Idempotency-Key'] ?? null;
+
+const pruneIdempotency = () => {
+  const now = Date.now();
+  for (const [k, [, exp]] of _idemStore) {
+    if (now > exp) _idemStore.delete(k);
+  }
+};
+
+const setIdem = (key: string, status: number, body: any) => {
+  pruneIdempotency();
+  _idemStore.set(key, ([status, body], Date.now() + IDEM_TTL_MS));
+};
+
+const getIdem = (key: string): IdemEntry | undefined => {
+  const entry = _idemStore.get(key);
+  return entry?.[0];
+};
+
 const DATA_DIR = path.join(__dirname, 'data');
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR);
 
@@ -218,6 +243,15 @@ app.get('/api/sync', async (_req, res) => {
 });
 
 app.post('/api/orders', async (req, res) => {
+  // Idempotency check
+  const idemKey = getIdemKey(req);
+  if (idemKey) {
+    const cached = getIdem(idemKey);
+    if (cached) {
+      return res.status(cached[0]).json(cached[1]);
+    }
+  }
+
   try {
     if (useSql) {
       const db = await import('./services/database.js');
@@ -230,10 +264,15 @@ app.post('/api/orders', async (req, res) => {
       writeLocal('orders', orders);
     }
     const updatedAt = new Date().toISOString();
-    res.status(200).json({ ok: true, id: req.body.id, updatedAt, version: updatedAt });
+    const body = { ok: true, id: req.body.id, updatedAt, version: updatedAt };
+    if (idemKey) setIdem(idemKey, 200, body);
+    res.status(200).json(body);
     sseBroadcast('orders', undefined, req.body.assignedToUserId ? { scope: 'mine', userId: req.body.assignedToUserId } : undefined);
   } catch (err: any) {
-    console.error("? Erreur upsertOrder:", err.message, err.stack); res.status(500).json({ error: err.message, detail: err.detail });
+    console.error("? Erreur upsertOrder:", err.message, err.stack);
+    const body = { error: err.message, detail: err.detail };
+    if (idemKey) setIdem(idemKey, 500, body);
+    res.status(500).json(body);
   }
 });
 

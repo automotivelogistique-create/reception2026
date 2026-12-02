@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { ReconciliationStatus, ScannedItem, SessionMetadata, AppMode } from '../types';
+import { ReconciliationStatus, ScannedItem, SessionMetadata, AppMode, QualityRedListEntry } from '../types';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { DesktopReceptionView } from './DesktopReceptionView';
 import { MobileReceptionView } from './MobileReceptionView';
@@ -32,6 +32,8 @@ export interface ReceptionWorkspaceProps {
   canEdit: boolean;
   user: string;
   hasRight: (id: string) => boolean;
+  redList?: string[];
+  redListEntries?: QualityRedListEntry[];
   onScan: (code: string, qty?: number, orderNum?: string) => void;
   onEditItem: (item: ReconciliationStatus) => void;
   onSaveExpected?: (code: string, orderNumber: string | undefined, newExpected: number) => void;

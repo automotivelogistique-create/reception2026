@@ -11,7 +11,11 @@ import { generateDiscrepancyReport } from './services/reportGenerator';
 import { api, setAuthToken, clearAuthToken, getAuthToken, SessionApi, SessionDetailApi, InvoiceItemApi, ScannedItemApi, CreateSessionPayload } from './services/api';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { useAuth } from './AuthContext';
-import { useMutationQueue } from './hooks/useMutationQueue';
+import { useOfflineSync } from './hooks/useOfflineSync';
+import { SyncStatusBadge } from './components/SyncStatusBadge';
+import { db } from './services/db';
+import { generateId } from './utils/idGenerator';
+import type { ScannedItemRecord, MutationRecord } from './types/offline';
 import { useSSE } from './hooks/useSSE';
 import { useToast } from './components/Toast';
 import * as XLSX from 'xlsx';
@@ -31,7 +35,7 @@ let initialDataLoadedGlobally = false;
 
 export default function App() {
   const { user, token, userRole, setUserRole, hasRight, rights, setRights, users, setUsers, login, logout, isLoading: authLoading, error: authError } = useAuth();
-  const { enqueue, clearQueue } = useMutationQueue();
+  const [syncState, syncActions] = useOfflineSync();
   const { toast } = useToast();
   const [appMode, setAppMode] = useState<AppMode | null>(null);
   const [articlesDb, setArticlesDb] = useState<Article[]>([]);
@@ -62,6 +66,8 @@ export default function App() {
   const [isValidated, setIsValidated] = useState(false);
   const [reliquatDecisions, setReliquatDecisions] = useState<Record<string, ReliquatLineDecision>>({});
   const [reliquatReportStatus, setReliquatReportStatus] = useState<'DRAFT' | 'FINALIZED'>('DRAFT');
+  const [redList, setRedList] = useState<string[]>([]);
+  const [redListEntries, setRedListEntries] = useState<QualityRedListEntry[]>([]);
   const initialDataLoadedRef = useRef(false);
   const mountedRef = useRef(true);
 
@@ -73,6 +79,51 @@ export default function App() {
       window.history.replaceState(null, '', window.location.pathname);
     }
   }, []);
+
+  // 恢复离线数据：当 sessionMeta 存在时，从 Dexie 加载本地记录
+  useEffect(() => {
+    if (!sessionMeta?.id) return;
+    const restore = async () => {
+      try {
+        const localScans = await db.scannedItems.where('session_id').equals(sessionMeta.id).toArray();
+        if (localScans.length === 0) return;
+        const existingIds = new Set(scannedItems.map(s => s.id));
+        const recovered: ScannedItem[] = [];
+        for (const rec of localScans) {
+          if (existingIds.has(rec.id)) continue;
+          recovered.push({
+            id: rec.id,
+            code: rec.code,
+            designation: (rec as any).designation || undefined,
+            quantity: (rec as any).quantity ?? 1,
+            location: (rec as any).location || '',
+            paletteId: (rec as any).palette_id || 'UNK',
+            orderNumber: (rec as any).order_number || undefined,
+            timestamp: new Date(rec.timestamp),
+            source: ((rec as any).source as 'SCAN'|'MANUAL'|'CORRECTION') || 'SCAN',
+            operator: (rec as any).operator || user || '',
+            requiresQC: (rec as any).requires_qc || false,
+            qcStatus: (rec as any).qc_status as 'pending'|'approved'|'rejected'|undefined,
+            qcCheckedBy: (rec as any).qc_checked_by || undefined,
+            qcCheckedAt: (rec as any).qc_checked_at || undefined,
+            nonConformityType: (rec as any).non_conformity_type || undefined,
+            decisionType: (rec as any).decision_type || undefined,
+            rejectedQuantity: (rec as any).rejected_quantity || undefined,
+            conformingQuantity: (rec as any).conforming_quantity || undefined,
+            nonConformingQuantity: (rec as any).non_conforming_quantity || undefined,
+            qcProcedure: (rec as any).qc_procedure || undefined,
+            qcReleased: (rec as any).qc_released || false,
+            qcReleasedAt: (rec as any).qc_released_at || undefined,
+            qcReleasedBy: (rec as any).qc_released_by || undefined,
+          });
+        }
+        if (recovered.length > 0) {
+          setScannedItems(prev => [...recovered, ...prev]);
+        }
+      } catch (_) {}
+    };
+    restore();
+  }, [sessionMeta?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // -- DERIVED PALETTE LIST --
   const activePalettes = useMemo(() => {
@@ -659,9 +710,25 @@ export default function App() {
     setSearchQuery('');
 
     if (sessionMeta) {
-      enqueue({
-        id: `scan-${sessionMeta.id}-${code}-${orderNum || 'null'}`,
-        execute: () => api.sessions.addScan(sessionMeta.id, {
+      // 写入本地 Dexie
+      const recordId = generateId();
+      await db.scannedItems.add({
+        id: recordId,
+        session_id: sessionMeta.id,
+        code: code,
+        action: 'scan',
+        ...newItem,
+        timestamp: Date.now(),
+      });
+      // 入队同步任务
+      await syncActions.enqueueMutation({
+        type: 'scan',
+        entity_type: 'scan_item',
+        entity_id: recordId,
+        http_method: 'POST',
+        endpoint: `/sessions/${sessionMeta.id}/scan`,
+        route: 'fastapi',
+        payload: {
           code,
           quantity: qty,
           order_number: orderNum,
@@ -670,13 +737,10 @@ export default function App() {
           palette_id: currentPalette || 'UNK',
           source: 'SCAN',
           operator: user || 'Unknown',
-          // qc_required sera calculé côté backend et retourné dans la réponse
-        }),
-        snapshot,
-        rollback: (s: ScannedItem[]) => setScannedItems(s),
+        },
       });
     }
-  }, [currentPalette, invoiceItems, user, isValidated, sessionMeta, scannedItems, enqueue, toast]);
+  }, [currentPalette, invoiceItems, user, isValidated, sessionMeta, scannedItems, syncActions, toast]);
 
   const handleSaveExpected = (code: string, orderNumber: string | undefined, newExpected: number) => {
     const orderNum = orderNumber ?? '';
@@ -687,17 +751,19 @@ export default function App() {
           : inv
       )
     );
-    const snapshot = [...invoiceItems];
     if (sessionMeta) {
-      enqueue({
-        id: `expected-${sessionMeta.id}-${code}-${orderNum}`,
-        execute: () => api.sessions.updateItemExpected(sessionMeta.id, {
+      syncActions.enqueueMutation({
+        type: 'quantity_change',
+        entity_type: 'session',
+        entity_id: sessionMeta.id,
+        http_method: 'PUT',
+        endpoint: `/sessions/${sessionMeta.id}/item/expected`,
+        route: 'fastapi',
+        payload: {
           code,
           order_number: orderNum,
           expected_qty: newExpected,
-        }),
-        snapshot,
-        rollback: (s: typeof invoiceItems) => setInvoiceItems(s),
+        },
       });
     }
   };
@@ -707,7 +773,7 @@ export default function App() {
     handleUpdateQuantity(newScanned);
   };
 
-  const handleSaveScannedDirect = (code: string, orderNumber: string | undefined, newScanned: number, currentScanned: number) => {
+  const handleSaveScannedDirect = async (code: string, orderNumber: string | undefined, newScanned: number, currentScanned: number) => {
     const diff = newScanned - currentScanned;
     if (diff === 0) return;
     const refItem = invoiceItems.find(i => i.code === code);
@@ -726,9 +792,23 @@ export default function App() {
     const snapshot = [...scannedItems];
     setScannedItems(prev => [correctionItem, ...prev]);
     if (sessionMeta) {
-      enqueue({
-        id: `correction-mobile-${sessionMeta.id}-${code}-${orderNumber || 'null'}`,
-        execute: () => api.sessions.addScan(sessionMeta.id, {
+      const recordId = generateId();
+      await db.scannedItems.add({
+        id: recordId,
+        session_id: sessionMeta.id,
+        code: code,
+        action: 'correct',
+        ...correctionItem,
+        timestamp: Date.now(),
+      });
+      await syncActions.enqueueMutation({
+        type: 'scan',
+        entity_type: 'scan_item',
+        entity_id: recordId,
+        http_method: 'POST',
+        endpoint: `/sessions/${sessionMeta.id}/scan`,
+        route: 'fastapi',
+        payload: {
           code,
           quantity: diff,
           order_number: orderNumber,
@@ -737,9 +817,7 @@ export default function App() {
           palette_id: 'CORRECTION',
           source: 'CORRECTION',
           operator: user || 'Admin',
-        }),
-        snapshot,
-        rollback: (s: ScannedItem[]) => setScannedItems(s),
+        },
       });
     }
   };
@@ -764,6 +842,47 @@ export default function App() {
     } : s));
 
     if (sessionMeta) {
+      // Écriture locale Dexie avant envoi API
+      const recordId = generateId();
+      await db.scannedItems.add({
+        id: recordId,
+        session_id: sessionMeta.id,
+        code: '',
+        action: 'qc',
+        source: 'QC_DECISION' as any,
+        operator: user || 'Unknown',
+        qc_status: qcStatus,
+        qc_checked_by: user || 'Unknown',
+        qc_checked_at: new Date().toISOString(),
+        non_conformity_type: details?.nonConformityType,
+        decision_type: details?.decisionType,
+        rejected_quantity: details?.rejectedQuantity,
+        conforming_quantity: details?.conformingQuantity,
+        non_conforming_quantity: details?.nonConformingQuantity,
+        qc_procedure: details?.qcProcedure,
+        qc_release: details?.qcRelease || false,
+        scanned_item_id: scanId,
+        timestamp: Date.now(),
+      });
+      await syncActions.enqueueMutation({
+        type: 'qc_update',
+        entity_type: 'scan_item',
+        entity_id: recordId,
+        http_method: 'PUT',
+        endpoint: `/sessions/${sessionMeta.id}/scans/${scanId}/qc`,
+        route: 'fastapi',
+        payload: {
+          qc_status: qcStatus,
+          qc_checked_by: user || 'Unknown',
+          non_conformity_type: details?.nonConformityType,
+          decision_type: details?.decisionType,
+          rejected_quantity: details?.rejectedQuantity,
+          conforming_quantity: details?.conformingQuantity,
+          non_conforming_quantity: details?.nonConformingQuantity,
+          qc_procedure: details?.qcProcedure,
+          qc_release: details?.qcRelease || false,
+        },
+      });
       try {
         await api.sessions.updateScanQc(sessionMeta.id, scanId, {
           qc_status: qcStatus,
@@ -785,7 +904,7 @@ export default function App() {
         toast(err.message || 'Erreur QC', 'error');
       }
     }
-  }, [sessionMeta, user, toast]);
+  }, [sessionMeta, user, toast, syncActions]);
 
 
 
@@ -827,9 +946,23 @@ export default function App() {
     setEditingItem(null);
 
     if (sessionMeta) {
-      enqueue({
-        id: `correction-${sessionMeta.id}-${item.code}-${item.orderNumber || 'null'}`,
-        execute: () => api.sessions.addScan(sessionMeta.id, {
+      const recordId = generateId();
+      await db.scannedItems.add({
+        id: recordId,
+        session_id: sessionMeta.id,
+        code: item.code,
+        action: 'correct',
+        ...correctionItem,
+        timestamp: Date.now(),
+      });
+      await syncActions.enqueueMutation({
+        type: 'scan',
+        entity_type: 'scan_item',
+        entity_id: recordId,
+        http_method: 'POST',
+        endpoint: `/sessions/${sessionMeta.id}/scan`,
+        route: 'fastapi',
+        payload: {
           code: item.code,
           quantity: diff,
           order_number: item.orderNumber,
@@ -847,9 +980,7 @@ export default function App() {
             qc_procedure: qcData.procedure,
             qc_released: true,
           } : {}),
-        }),
-        snapshot,
-        rollback: (s: ScannedItem[]) => setScannedItems(s),
+        },
       });
     }
   };
@@ -887,9 +1018,23 @@ export default function App() {
     setScannedItems(prev => [correctionItem, ...prev]);
 
     if (sessionMeta) {
-      enqueue({
-        id: `reception-${sessionMeta.id}-${code}-${Date.now()}`,
-        execute: () => api.sessions.addScan(sessionMeta.id, {
+      const recordId = generateId();
+      void db.scannedItems.add({
+        id: recordId,
+        session_id: sessionMeta.id,
+        code,
+        action: 'correct',
+        ...correctionItem,
+        timestamp: Date.now(),
+      });
+      void syncActions.enqueueMutation({
+        type: 'scan',
+        entity_type: 'scan_item',
+        entity_id: recordId,
+        http_method: 'POST',
+        endpoint: `/sessions/${sessionMeta.id}/scan`,
+        route: 'fastapi',
+        payload: {
           code,
           quantity: qty,
           order_number: orderNumber,
@@ -907,12 +1052,10 @@ export default function App() {
             qc_procedure: qcData.procedure,
             qc_released: true,
           } : {}),
-        }),
-        snapshot,
-        rollback: (s: ScannedItem[]) => setScannedItems(s),
+        },
       });
     }
-  }, [sessionMeta, user, invoiceItems, scannedItems]);
+  }, [sessionMeta, user, invoiceItems, scannedItems, syncActions]);
 
   const handleValidation = async () => {
       if (isValidated) {
@@ -977,8 +1120,14 @@ export default function App() {
     }
   }, [reconciliationData, sessionMeta, toast]);
 
-  const handleLogout = () => {
-    clearQueue();
+  const handleLogout = async () => {
+    // Nettoyage Dexie des données de session en cours
+    if (sessionMeta?.id) {
+      try {
+        await db.scannedItems.where('session_id').equals(sessionMeta.id).delete();
+        await db.mutationsQueue.where('entity_id').equals(sessionMeta.id).delete();
+      } catch (_) {}
+    }
     handleExitSession();
     logout();
     setSessionMeta(null);
@@ -1332,6 +1481,16 @@ export default function App() {
                             {sessionMeta.externalDocumentRef}
                         </span>
                     )}
+                    <SyncStatusBadge className="ml-auto" />
+                    {syncState.pendingCount > 0 && (
+                      <button
+                        onClick={() => syncActions.forceSync()}
+                        className="ml-2 px-3 py-1 bg-blue-500 text-white text-xs rounded-full hover:bg-blue-600 transition-colors flex items-center gap-1"
+                        title="强制同步待处理操作"
+                      >
+                        <span>↻</span> 同步({syncState.pendingCount})
+                      </button>
+                    )}
                 </div>
               </div>
               <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5 md:ml-9">
@@ -1380,12 +1539,14 @@ export default function App() {
                 sessionMeta={sessionMeta}
                 recentActivity={recentActivityDisplay}
                 appMode={appMode}
-              uiConfig={uiConfig}
-              isValidated={isValidated}
-              canEdit={canEdit}
-              user={user || ''}
-              hasRight={hasRight}
-              onScan={handleScan}
+                uiConfig={uiConfig}
+                isValidated={isValidated}
+                canEdit={canEdit}
+                user={user || ''}
+                hasRight={hasRight}
+                redList={redList}
+                redListEntries={redListEntries}
+                onScan={handleScan}
               onEditItem={(item) => {
                 if (!canEdit) return;
                 const code = item.item.code.toUpperCase();

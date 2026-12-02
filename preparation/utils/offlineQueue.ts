@@ -1,7 +1,15 @@
 /**
- * Offline Queue Utility
- * Persists pending order saves across page reloads using localStorage.
- * Enables retry of failed/offline saves when connectivity is restored.
+ * OFFLINE QUEUE UTILITY — DEPRECATED
+ *
+ * ⚠️  DEPRECATED: This module was replaced by the unified Dexie.js offline-sync
+ *     architecture (services/syncEngine.ts + hooks/useOfflineSync.ts).
+ *     All enqueue/persistence logic now flows through SyncEngine which provides:
+ *       - IndexedDB-backed persistence across reloads
+ *       - Idempotency-Key HTTP headers for server deduplication
+ *       - Exponential-backoff retry (5 attempts max)
+ *       - Multi-backend routing (FastAPI / Express)
+ *
+ * Kept as historical reference only. Do NOT import from this file.
  */
 
 const QUEUE_KEY = 'optipick_offline_queue';

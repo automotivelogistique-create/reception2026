@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -13,6 +14,27 @@ from models import User
 from routes.events import get_event_bus, EventBus
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
+
+# ── In-memory idempotency store (TTL 30 s, survives only within one process lifetime) ──────────────
+_idempotency_store: dict[str, tuple[int, dict, float]] = {}  # key → (status, body, epoch_ts)
+_IDEMPOTENCY_TTL_SECS = 30
+
+
+def _get_idem_key(request: Request) -> str | None:
+    return request.headers.get("Idempotency-Key")
+
+
+async def _maybe_cache_idempotent(key: str | None, status_code: int, body: dict) -> None:
+    """Store a response under the given idempotency key for deduplication."""
+    if not key:
+        return
+    now = datetime.utcnow().timestamp()
+    _idempotency_store[key] = (status_code, body, now)
+    # Prune expired entries
+    expired = [k for k, (_, _, ts) in _idempotency_store.items()
+               if now - ts > _IDEMPOTENCY_TTL_SECS]
+    for k in expired:
+        del _idempotency_store[k]
 
 
 @router.get("/", response_model=list[SessionListOut])
@@ -202,7 +224,15 @@ async def update_invoice_item(session_id: UUID, data: InvoiceItemUpdate, db: Asy
 
 
 @router.post("/{session_id}/scans", response_model=ScannedItemOut, status_code=status.HTTP_201_CREATED)
-async def add_scan(session_id: UUID, data: ScannedItemCreate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("scan_articles")), bus: EventBus = Depends(get_event_bus)):
+async def add_scan(request: Request, session_id: UUID, data: ScannedItemCreate, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("scan_articles")), bus: EventBus = Depends(get_event_bus)):
+    # Idempotency check
+    idem_key = _get_idem_key(request)
+    if idem_key:
+        entry = _idempotency_store.get(idem_key)
+        if entry is not None:
+            status_code, cached_body, _ = entry
+            return JSONResponse(content=cached_body, status_code=status_code)
+
     result = await db.execute(select(SessionModel).where(SessionModel.id == session_id))
     session = result.scalar_one_or_none()
     if not session:
@@ -226,15 +256,25 @@ async def add_scan(session_id: UUID, data: ScannedItemCreate, db: AsyncSession =
         qc_released=data.qc_released or False,
         qc_checked_by=data.qc_checked_by,
     )
-    db.add(scan)
     await db.commit()
     await db.refresh(scan)
     await bus.publish("session_scanned", {"session_id": str(session_id)})
-    return scan
+    resp = scan
+    if idem_key:
+        _idempotency_store[idem_key] = (201, dict(resp.__dict__), datetime.utcnow().timestamp())
+    return resp
 
 
 @router.put("/{session_id}/scans/{scan_id}/qc", response_model=ScannedItemOut)
-async def update_scan_qc(session_id: UUID, scan_id: UUID, data: QcDecision, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("manage_quality_red_list")), bus: EventBus = Depends(get_event_bus)):
+async def update_scan_qc(request: Request, session_id: UUID, scan_id: UUID, data: QcDecision, db: AsyncSession = Depends(get_db), current_user=Depends(require_right("manage_quality_red_list")), bus: EventBus = Depends(get_event_bus)):
+    # Idempotency check
+    idem_key = _get_idem_key(request)
+    if idem_key:
+        entry = _idempotency_store.get(idem_key)
+        if entry is not None:
+            status_code, cached_body, _ = entry
+            return JSONResponse(content=cached_body, status_code=status_code)
+
     result = await db.execute(
         select(ScannedItem).where(ScannedItem.id == scan_id, ScannedItem.session_id == session_id)
     )
@@ -290,6 +330,8 @@ async def update_scan_qc(session_id: UUID, scan_id: UUID, data: QcDecision, db: 
     await db.commit()
     await db.refresh(scan)
     await bus.publish("sessions_changed", {"session_id": str(session_id)})
+    if idem_key:
+        _idempotency_store[idem_key] = (200, dict(scan.__dict__), datetime.utcnow().timestamp())
     return scan
 
 
