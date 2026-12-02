@@ -46,7 +46,7 @@ db.on('populate', () => {
 });
 
 // Nettoyage périodique des entrées synchronisées via Dexie hook
-(db.mutationsQueue.hook as any)('deleted', (keys: any, obj: any, trans: any) => {
+(db.mutationsQueue.hook as any)('deleting', (_keys: any, obj: any, trans: any) => {
   // Supprimer les entrées qui ont été synchronisées et acknées
   if (obj && obj.status === 'acknowledged') {
     // Nettoyage optionnel

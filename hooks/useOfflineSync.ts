@@ -68,7 +68,7 @@ export function useOfflineSync(): [OfflineSyncState, OfflineSyncActions] {
     };
     loadLastSync();
     // Recharge le dernier timestamp de sync à chaque écriture dans la table syncStatus
-    const unsubscribe = (db.syncStatus.hook as any)('updated', () => void loadLastSync());
+    const unsubscribe = (db.syncStatus.hook as any)('updating', () => void loadLastSync());
     return unsubscribe;
   }, []);
 
