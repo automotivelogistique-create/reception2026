@@ -18,7 +18,7 @@ import { useOfflineSync } from '../hooks/useOfflineSync';
 import { SyncStatusBadge } from '../components/SyncStatusBadge';
 import { generateId } from '../utils/idGenerator';
 import type { ManufacturingOrderRecord } from '../types/offline';
-import { ValidationLockProvider } from './contexts/ValidationLockContext';
+import { ValidationLockProvider } from './ValidationLockContext';
 import { usePreparationSync } from '../hooks/usePreparationSync';
 
 const ROLE_MAP: Record<string, UserRole> = {

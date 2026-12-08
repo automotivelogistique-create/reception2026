@@ -1,7 +1,7 @@
 import React, { memo, useCallback } from 'react';
 import { CheckCircle2, Edit3, AlertTriangle } from 'lucide-react';
 import { Material, ManufacturingOrder } from '../types';
-import { useValidationLock } from '../contexts/ValidationLockContext';
+import { useValidationLock } from '../ValidationLockContext';
 
 interface ValidationButtonProps {
   material: Material;
